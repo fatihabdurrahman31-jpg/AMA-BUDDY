@@ -9850,8 +9850,12 @@ function renderAlumniPortalBadge(){
       alumniTrackerNotice.innerHTML = isStoppedCutOff
         ? '<strong>Pelaporan Tracker Resmi Di-Stop (Cut-Off Nilai):</strong> Panitia sedang melakukan rekap nilai akhir menuju Graduation. Kamu tetap bisa memeriksa seluruh arsip bukti &amp; poinmu pada tabel di atas.'
         : '<strong>Formulir Pelaporan Tracker Ditutup (Mode Alumni):</strong> Periode penilaian angkatanmu telah selesai. Kamu tetap bisa melihat seluruh arsip bukti &amp; nilai finalmu pada tabel di atas, atau mengunduh Sertifikat di menu <strong>KHS &amp; Sertifikat</strong>.';
-    } else if(alumniTrackerNotice){
-      alumniTrackerNotice.remove();
+    } else {
+      if(alumniTrackerNotice) alumniTrackerNotice.remove();
+      if(submitTrackerBtn && submitTrackerBtn.disabled && String(submitTrackerBtn.textContent || '').includes('Ditutup')){
+        submitTrackerBtn.disabled = false;
+        submitTrackerBtn.textContent = 'Kirim Laporan Aktivitas';
+      }
     }
 
     // 3. Kunci Daily SoulCheck untuk Alumni Gratis (terbuka penuh otomatis bila Admin mengaktifkan 'alumni_pro')
@@ -9874,8 +9878,12 @@ function renderAlumniPortalBadge(){
         `;
         checkinCard.insertBefore(alumniPassBanner, checkinCard.firstChild);
       }
-    } else if(alumniPassBanner){
-      alumniPassBanner.remove();
+    } else {
+      if(alumniPassBanner) alumniPassBanner.remove();
+      if(saveCheckinBtn && saveCheckinBtn.disabled && String(saveCheckinBtn.textContent || '').includes('Alumni Pass')){
+        saveCheckinBtn.disabled = false;
+        saveCheckinBtn.textContent = 'Simpan Check-in';
+      }
     }
   } catch(e){}
 }
@@ -10217,25 +10225,25 @@ function enforceBatch8HardGateUi(){
         banner = document.createElement('div');
         banner.id = 'b8HardGateBanner';
         banner.style.cssText = 'position:sticky;top:0;z-index:999;background:#7f1d1d;color:#fff;padding:12px 16px;border-radius:12px;margin:0 0 12px;font-size:12.5px;line-height:1.5;box-shadow:0 6px 18px rgba(127,29,29,0.25);';
-        const psychView = document.getElementById('view-kenalidiri') || document.querySelector('main');
+        const psychView = document.getElementById('page-assessment') || document.querySelector('main');
         if(psychView) psychView.prepend(banner);
       }
       banner.style.display = 'block';
       banner.innerHTML = `<div style="font-weight:800;letter-spacing:0.3px;margin-bottom:4px;">${gate.title}</div><div>${gate.desc}</div>`;
 
-      // Paksa arahkan langsung ke tab Kenali Diri & tahap yang wajib diisi!
-      if(typeof setView === 'function') {
-        const activePsych = document.getElementById('view-kenalidiri');
-        if(activePsych && activePsych.classList.contains('hidden')) setView('kenalidiri');
+      // Paksa arahkan langsung ke halaman #page-assessment & tahap yang wajib diisi (hanya saat sudah login)!
+      if(document.body.classList.contains('app-authenticated') && typeof jump === 'function') {
+        const activePsych = document.getElementById('page-assessment');
+        if(activePsych && !activePsych.classList.contains('active')) jump('assessment');
       }
       if(typeof currentPsychStage !== 'undefined' && currentPsychStage !== gate.stage) {
         currentPsychStage = gate.stage;
         if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
       }
       // Visual lock pada tombol navigasi lain
-      document.querySelectorAll('[data-view]').forEach(navBtn => {
-        const targetV = navBtn.getAttribute('data-view');
-        if(targetV && targetV !== 'kenalidiri') {
+      document.querySelectorAll('[data-page]').forEach(navBtn => {
+        const targetP = navBtn.getAttribute('data-page');
+        if(targetP && targetP !== 'assessment') {
           navBtn.style.opacity = '0.45';
         } else {
           navBtn.style.opacity = '1';
@@ -10243,23 +10251,23 @@ function enforceBatch8HardGateUi(){
       });
     } else {
       if(banner) banner.style.display = 'none';
-      document.querySelectorAll('[data-view]').forEach(navBtn => { navBtn.style.opacity = '1'; });
+      document.querySelectorAll('[data-page]').forEach(navBtn => { navBtn.style.opacity = '1'; });
     }
   } catch(e){}
 }
 
-// Pencegat navigasi tab (Hard Lock): Duta Batch 8 tidak bisa berpindah ke tab lain selama gate aktif
-if(typeof setView === 'function') {
-  const _v106OrigSetView = setView;
-  setView = function(viewName){
+// Pencegat navigasi halaman (Hard Lock): Duta Batch 8 tidak bisa berpindah ke tab lain selama gate aktif
+if(typeof jump === 'function') {
+  const _v106OrigJump = jump;
+  jump = function(pageName){
     const gate = getBatch8RequiredHardGateStage();
-    if(gate && viewName !== 'kenalidiri') {
+    if(gate && pageName !== 'assessment') {
       if(typeof toast === 'function') toast('Fitur terkunci! Selesaikan ' + gate.stage.toUpperCase() + ' terlebih dahulu.');
-      _v106OrigSetView('kenalidiri');
+      _v106OrigJump('assessment');
       enforceBatch8HardGateUi();
       return;
     }
-    _v106OrigSetView(viewName);
+    _v106OrigJump(pageName);
     enforceBatch8HardGateUi();
   };
 }
