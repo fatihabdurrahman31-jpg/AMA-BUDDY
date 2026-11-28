@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.111.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
 :root{
@@ -2631,7 +2631,7 @@ let sb = (window.supabase && typeof window.supabase.createClient === 'function')
   try {
     if(!window.supabase || typeof window.supabase.createClient !== 'function'){
       const s1 = document.createElement('script');
-      s1.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.111.0';
+      s1.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
       s1.async = true;
       s1.onload = function(){
         if(window.supabase && typeof window.supabase.createClient === 'function' && (!window.sb || !window.sb.from)){
@@ -5274,7 +5274,12 @@ function computeLivePsychometricScores(){
     screentime_minutes: stMinutes,
     screentime_total_minutes: stTotalMinutes,
     screentime_decimal_hours: stDecimalHours,
-    screentime_proof_url: ($('#psychStProofUrl')?.value || '').trim()
+    screentime_proof_url: (() => {
+      const rawUrl = ($('#psychStProofUrl')?.value || '').trim();
+      if(rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) return rawUrl;
+      if(typeof _psychUploadedScreenshotDataUrl === 'string' && _psychUploadedScreenshotDataUrl.startsWith('data:image')) return _psychUploadedScreenshotDataUrl;
+      return rawUrl;
+    })()
   };
 }
 
@@ -6777,7 +6782,7 @@ getProfileForUser = async function(user){
 
 // Sinkronisasi Foto Profil (PP) dari & ke tabel Supabase `ama_ambassador_roster` agar terlihat oleh semua duta
 async function syncAvatarsFromSupabase(){
-  if(window.__isDemoMode || !window.supabase) return;
+  if(window.__isJudgeDemoOnly || !window.supabase) return;
   try {
     const {data, error} = await sb.from('ama_ambassador_roster')
       .select('full_name,team_name,referral_code,avatar_data_url,avatar_color,bio')
@@ -6810,11 +6815,13 @@ const _origSaveAvatar = saveAvatarForAmbassador;
 saveAvatarForAmbassador = function(nameStr, dataUrl, colorHex, bioStr){
   _origSaveAvatar(nameStr, dataUrl, colorHex, bioStr);
   if(!window.__isJudgeDemoOnly && window.supabase){
-    const refCode = resolveOfficialReferralCode(nameStr, $('#sfTeam')?.value || '');
+    const matched = (typeof matchOfficialBatch7Ambassador === 'function') ? matchOfficialBatch7Ambassador(nameStr, profile?.email || '') : null;
+    const refCode = matched ? matched.referral_code : resolveOfficialReferralCode(nameStr, $('#sfTeam')?.value || '');
+    const realAsId = matched ? matched.code : (profile?.participantCode || ('AMA-' + refCode));
     sb.from('ama_ambassador_roster').upsert({
-      as_id: 'AMA-' + refCode,
-      full_name: nameStr,
-      team_name: $('#sfTeam')?.value || 'DOPAMINE TEAM — Creative Storyteller',
+      as_id: realAsId,
+      full_name: matched ? matched.name : nameStr,
+      team_name: matched ? matched.team : ($('#sfTeam')?.value || 'DOPAMINE TEAM — Creative Storyteller'),
       referral_code: refCode,
       avatar_data_url: dataUrl || null,
       avatar_color: colorHex || '#65458f',
@@ -6880,7 +6887,7 @@ $('#psychStFileUpload')?.addEventListener('change', e => {
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0, w, h);
-      _psychUploadedScreenshotDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      _psychUploadedScreenshotDataUrl = canvas.toDataURL('image/jpeg', 0.65);
       if($('#psychStProofUrl') && !$('#psychStProofUrl').value.startsWith('http')){
         $('#psychStProofUrl').value = 'screenshot_terlampir://' + file.name;
       }
@@ -7729,7 +7736,8 @@ computeSiakadAcademicRecord = function(studentObj){
     if(seenReportKeys.has(dedupKey)) return;
     seenReportKeys.add(dedupKey);
     const c = String(r.report_category || '').toLowerCase();
-    const pts = Number(r.points_awarded || getOfficialCategoryPoints(c, r.extra_meta));
+    let pts = Number(r.points_awarded || getOfficialCategoryPoints(c, r.extra_meta));
+    if(c.includes('zoom') && pts === 30) pts = 15;
     if(c.includes('zoom')) addZoomPts += pts;
     else if(c.includes('wajib')) addWajibPts += pts;
     else if(c.includes('referral') || r.extra_meta?.is_referral_claim) addRefPts += pts;
@@ -9714,6 +9722,172 @@ document.addEventListener('input', (e) => {
 setTimeout(restorePsychDraftFromLocal, 450);
 
 
+
+// ============================================================================
+// V10.4 MULTI-BATCH DINAMIS (BATCH 8 DARI ADMIN) & MODE ALUMNI (BATCH 7)
+// Otomatis membaca Duta Batch 8 yang diinput dari Admin Monitor di Supabase
+// serta mengaktifkan Mode Alumni untuk Duta Batch 7 setelah kelulusan!
+// ============================================================================
+async function syncDynamicRosterAndAlumniStatusFromSupabase(){
+  if(!window.supabase || typeof sb === 'undefined') return;
+  try {
+    const { data, error } = await sb.from('ama_ambassador_roster').select('*').order('as_id', { ascending: true }).limit(500);
+    if(error || !Array.isArray(data) || !data.length) return;
+
+    let addedOrChanged = false;
+    data.forEach(sr => {
+      const code = sr.as_id;
+      const name = String(sr.full_name || '').trim();
+      if(!code || !name) return;
+      const email = String(sr.bound_email || '').trim().toLowerCase();
+      const batchNum = Number(sr.batch_number || 7);
+      const status = String(sr.cohort_status || 'active').toLowerCase();
+
+      const existing = INITIAL_BATCH7_ROSTER.find(r => r.code === code || normalizeBaStr(r.name) === normalizeBaStr(name));
+      if(existing){
+        if(existing.cohort_status !== status || Number(existing.batch_number || 7) !== batchNum){
+          existing.cohort_status = status;
+          existing.batch_number = batchNum;
+          addedOrChanged = true;
+        }
+        if(email && !OFFICIAL_BA_EMAIL_MAP[email]){
+          OFFICIAL_BA_EMAIL_MAP[email] = existing.name;
+          OFFICIAL_NAME_TO_EMAIL_MAP[normalizeBaStr(existing.name)] = email;
+          addedOrChanged = true;
+        }
+      } else {
+        const newObj = {
+          code: code,
+          name: name,
+          team: sr.team_name || 'DOPAMINE TEAM — Creative Storyteller',
+          role: sr.position_role || 'Ambassador (Anggota Tim)',
+          referral_code: sr.referral_code || ('AMA' + batchNum + '-' + name.split(/\s+/)[0].toUpperCase()),
+          cohort_status: status,
+          batch_number: batchNum,
+          zoom_count: 0, inisiatif_count: 0, wajib_count: 0, challenge_count: 0, captain_count: 0, total_reports: 0,
+          base_zoom_pts: Number(sr.base_zoom_pts || 0),
+          base_wajib_pts: Number(sr.base_wajib_pts || 0),
+          base_challenge_pts: Number(sr.base_challenge_pts || 0),
+          base_inisiatif_pts: Number(sr.base_inisiatif_pts || 0),
+          base_referral_pts: Number(sr.base_referral_pts || 0),
+          base_final_project_pts: Number(sr.base_final_project_pts || 0),
+          base_cohort_pts: Number(sr.base_cohort_pts || 0),
+          official_base_total: Number(sr.official_base_total || 0),
+          tracker_points: Number(sr.official_base_total || 0),
+          ema_days: 0,
+          email: email,
+          ba_uuid: getDeterministicBaUuid(code)
+        };
+        INITIAL_BATCH7_ROSTER.push(newObj);
+        if(email){
+          OFFICIAL_BA_EMAIL_MAP[email] = name;
+          OFFICIAL_NAME_TO_EMAIL_MAP[normalizeBaStr(name)] = email;
+        }
+        if(newObj.referral_code){
+          OFFICIAL_DOCX_REFERRAL_MAP[normalizeBaStr(name)] = newObj.referral_code;
+        }
+        addedOrChanged = true;
+      }
+    });
+
+    if(addedOrChanged){
+      siakadRoster = INITIAL_BATCH7_ROSTER.map(r => ({...r}));
+      if(typeof initAuthOfficialBaSelect === 'function') initAuthOfficialBaSelect();
+      if(typeof populateBatch7AutocompleteAndReferral === 'function') populateBatch7AutocompleteAndReferral();
+      if(typeof renderLiveCohortLeaderboard === 'function') renderLiveCohortLeaderboard();
+      if(typeof renderSuperFormTracker === 'function') renderSuperFormTracker();
+      if(typeof renderSiakadView === 'function') renderSiakadView();
+      renderAlumniPortalBadge();
+    }
+  } catch(e){}
+}
+
+function renderAlumniPortalBadge(){
+  try {
+    const rec = getCurrentStudentProfileForSiakad();
+    const matched = matchOfficialBatch7Ambassador(rec.name, '');
+    const st = String(matched?.cohort_status || '').toLowerCase();
+    const isStoppedCutOff = (st === 'closed' || st === 'stopped');
+    const isAlumniAny = (st === 'alumni' || st === 'alumni_pro');
+    const isAlumniPro = (st === 'alumni_pro');
+    const isTrackerLocked = (isStoppedCutOff || isAlumniAny);
+
+    // 1. Banner Status Alumni di Beranda
+    const homeHero = $('#page-home .hero');
+    let badge = $('#alumniPortalStatusBanner');
+    if((isStoppedCutOff || isAlumniAny) && homeHero){
+      if(!badge){
+        badge = document.createElement('div');
+        badge.id = 'alumniPortalStatusBanner';
+        badge.style.cssText = 'margin-bottom:14px;padding:12px 16px;border-radius:14px;background:linear-gradient(135deg,#fef3c7,#ede9fe);border:1.5px solid #c4b5fd;color:#3b0764;font-size:12.5px;line-height:1.55;';
+        homeHero.parentNode.insertBefore(badge, homeHero);
+      }
+      if(isStoppedCutOff){
+        badge.innerHTML = `<strong>Masa Cut-Off Penilaian Batch ${matched.batch_number || 7} (Menuju Graduation)</strong> — Pelaporan Tracker telah resmi ditutup untuk rekap nilai akhir. Kamu masih dapat melihat rekap poin, KHS, serta mengisi <strong>Daily SoulCheck</strong> hingga hari Graduation.`;
+      } else {
+        badge.innerHTML = isAlumniPro
+          ? `<strong>Portal Alumni AwareMind · AwareSoul Pro Aktif (Batch ${matched.batch_number || 7})</strong> — Sertifikat Kelulusan &amp; KHS tersimpan permanen, dan akses <strong>Daily SoulCheck &amp; Diary Pro</strong> kamu sedang aktif.`
+          : `<strong>Mode Portal Alumni AwareMind (Batch ${matched.batch_number || 7})</strong> — Selamat atas kelulusanmu! KHS, Sertifikat Kelulusan, dan SOS Ruang Tenang tetap gratis selamanya. Pelaporan Tracker telah ditutup untuk menjaga arsip kelulusanmu.`;
+      }
+    } else if(badge){
+      badge.remove();
+    }
+
+    // 2. Kunci Formulir Kirim Tracker untuk Alumni agar tidak bisa kirim laporan baru ke Batch 8
+    const submitTrackerBtn = $('#submitSuperFormBtn');
+    const trackerFormCard = submitTrackerBtn ? submitTrackerBtn.closest('.card') : null;
+    let alumniTrackerNotice = $('#alumniTrackerClosedNotice');
+    if(isTrackerLocked && trackerFormCard){
+      if(submitTrackerBtn){
+        submitTrackerBtn.disabled = true;
+        submitTrackerBtn.textContent = isStoppedCutOff
+          ? ('Pelaporan Tracker Batch ' + (matched.batch_number || 7) + ' Di-Stop (Cut-Off Nilai Graduation)')
+          : ('Pelaporan Tracker Batch ' + (matched.batch_number || 7) + ' Telah Ditutup (Mode Alumni)');
+      }
+      if(!alumniTrackerNotice){
+        alumniTrackerNotice = document.createElement('div');
+        alumniTrackerNotice.id = 'alumniTrackerClosedNotice';
+        alumniTrackerNotice.style.cssText = 'margin-bottom:12px;padding:12px 14px;border-radius:12px;background:#fffbeb;border:1.5px solid #fde68a;color:#92400e;font-size:12.5px;line-height:1.5;';
+        trackerFormCard.insertBefore(alumniTrackerNotice, trackerFormCard.firstChild);
+      }
+      alumniTrackerNotice.innerHTML = isStoppedCutOff
+        ? '<strong>Pelaporan Tracker Resmi Di-Stop (Cut-Off Nilai):</strong> Panitia sedang melakukan rekap nilai akhir menuju Graduation. Kamu tetap bisa memeriksa seluruh arsip bukti &amp; poinmu pada tabel di atas.'
+        : '<strong>Formulir Pelaporan Tracker Ditutup (Mode Alumni):</strong> Periode penilaian angkatanmu telah selesai. Kamu tetap bisa melihat seluruh arsip bukti &amp; nilai finalmu pada tabel di atas, atau mengunduh Sertifikat di menu <strong>KHS &amp; Sertifikat</strong>.';
+    } else if(alumniTrackerNotice){
+      alumniTrackerNotice.remove();
+    }
+
+    // 3. Kunci Daily SoulCheck untuk Alumni Gratis (terbuka penuh otomatis bila Admin mengaktifkan 'alumni_pro')
+    const saveCheckinBtn = $('#saveCheckin');
+    const checkinCard = saveCheckinBtn ? saveCheckinBtn.closest('.card') : null;
+    let alumniPassBanner = $('#alumniSoulCheckPaywallBanner');
+    if(st === 'alumni' && checkinCard){
+      if(saveCheckinBtn){
+        saveCheckinBtn.disabled = true;
+        saveCheckinBtn.textContent = 'Aktifkan AwareSoul Alumni Pass untuk Melanjutkan Daily SoulCheck';
+      }
+      if(!alumniPassBanner){
+        alumniPassBanner = document.createElement('div');
+        alumniPassBanner.id = 'alumniSoulCheckPaywallBanner';
+        alumniPassBanner.style.cssText = 'margin-bottom:16px;padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,#eef2ff,#faf5ff);border:1.5px solid #c4b5fd;color:#1e162b;font-size:12.5px;line-height:1.55;';
+        alumniPassBanner.innerHTML = `
+          <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#6d28d9;margin-bottom:4px;">AwareSoul Alumni Pass</div>
+          <strong style="display:block;font-size:14px;margin-bottom:4px;">Masa Program Batch ${matched.batch_number || 7} Telah Selesai — Lanjutkan Kebiasaan Baikmu!</strong>
+          <span>Arsip jurnal lamamu, KHS, Sertifikat Kelulusan, dan SOS Ruang Tenang tetap gratis selamanya. Untuk terus mengisi <strong>Daily SoulCheck Harian, Diary, dan Analitik Mood</strong>, aktifkan <strong>AwareSoul Alumni Pass</strong> melalui Admin AwareMind Indonesia.</span>
+        `;
+        checkinCard.insertBefore(alumniPassBanner, checkinCard.firstChild);
+      }
+    } else if(alumniPassBanner){
+      alumniPassBanner.remove();
+    }
+  } catch(e){}
+}
+
+setTimeout(syncDynamicRosterAndAlumniStatusFromSupabase, 350);
+setTimeout(renderAlumniPortalBadge, 900);
+setInterval(syncDynamicRosterAndAlumniStatusFromSupabase, 60000);
+
+
 // V9.8 BIDIRECTIONAL PSYCHOMETRIC SYNC (PULIHKAN STATUS BABAK 1 DARI SUPABASE & LOCALSTORAGE LAMA)
 async function syncPsychometricStatusWithSupabase(){
   if(!window.supabase || typeof sb === 'undefined') return;
@@ -9790,6 +9964,329 @@ async function syncPsychometricStatusWithSupabase(){
   } catch(e){}
 }
 setTimeout(syncPsychometricStatusWithSupabase, 1500);
+
+
+// ============================================================================
+// V10.5 RUBRIK PENILAIAN RESMI AMA BATCH 8 (1–30 DESEMBER 2026)
+// Otomatis aktif khusus untuk akun Batch 8 (batch_number >= 8 / AMA8-xxx).
+// Akun Batch 7 tetap menggunakan rubrik Batch 7 tanpa perubahan.
+// ============================================================================
+function getStudentBatchNumber(studentObj){
+  if(!studentObj) return 7;
+  if(Number(studentObj.batch_number || 0) >= 8) return Number(studentObj.batch_number);
+  const code = String(studentObj.code || studentObj.as_id || '').toUpperCase();
+  if(code.startsWith('AMA8')) return 8;
+  const ref = String(studentObj.referral_code || '').toUpperCase();
+  if(ref.startsWith('AMA8')) return 8;
+  return 7;
+}
+
+const _v105OrigEvaluateGrade = evaluateOfficialAmaGrade;
+evaluateOfficialAmaGrade = function(points, batchNum){
+  let b = Number(batchNum || 0);
+  if(!b){
+    try {
+      const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+      const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, profile?.email || '') : null;
+      b = getStudentBatchNumber(matched);
+    } catch(e){ b = 7; }
+  }
+  if(b >= 8){
+    const pts = Math.max(0, Math.round(Number(points || 0)));
+    if(pts >= 361) return { gradeLetter:'A+', gpa:4.00, shortPredicate:'Sangat Istimewa', fullPredicate:'Sangat Istimewa (Lulus — Batch 8)', predikatLabel:'LULUS — SANGAT ISTIMEWA (A+)', tierCode:'SUMMA', tierName:'Nilai A+ · Sangat Istimewa (>=361 Poin)', badgeClass:'summa', isPassed:true, nextHint:'Predikat Tertinggi Batch 8 Tercapai (A+ · >=361 Poin)' };
+    if(pts >= 311) return { gradeLetter:'A', gpa:3.85, shortPredicate:'Istimewa', fullPredicate:'Istimewa (Lulus — Batch 8)', predikatLabel:'LULUS — ISTIMEWA (A)', tierCode:'SUMMA', tierName:'Nilai A · Istimewa (311–360 Poin)', badgeClass:'summa', isPassed:true, nextHint:`Kurang ${361 - pts} poin lagi untuk meraih Nilai A+ (>=361 Poin)` };
+    if(pts >= 261) return { gradeLetter:'B+', gpa:3.60, shortPredicate:'Sangat Baik', fullPredicate:'Sangat Baik (Lulus — Batch 8)', predikatLabel:'LULUS — SANGAT BAIK (B+)', tierCode:'MAGNA', tierName:'Nilai B+ · Sangat Baik (261–310 Poin)', badgeClass:'magna', isPassed:true, nextHint:`Kurang ${311 - pts} poin lagi untuk meraih Nilai A (311 Poin)` };
+    if(pts >= 221) return { gradeLetter:'B', gpa:3.30, shortPredicate:'Baik', fullPredicate:'Baik (Lulus — Batch 8)', predikatLabel:'LULUS — BAIK (B)', tierCode:'CUM', tierName:'Nilai B · Baik (221–260 Poin)', badgeClass:'cum', isPassed:true, nextHint:`Kurang ${261 - pts} poin lagi untuk meraih Nilai B+ (261 Poin)` };
+    if(pts >= 185) return { gradeLetter:'C', gpa:2.85, shortPredicate:'Memuaskan', fullPredicate:'Memuaskan (Batas Minimum Lulus 185 Poin)', predikatLabel:'LULUS — MEMUASKAN (C)', tierCode:'PASS', tierName:'Nilai C · Memuaskan (185–220 Poin)', badgeClass:'pass', isPassed:true, nextHint:`Kurang ${221 - pts} poin lagi untuk naik ke Nilai B (221 Poin)` };
+    return { gradeLetter:'D', gpa:1.80, shortPredicate:'Tidak Lulus', fullPredicate:'Belum Memenuhi Batas Minimum Lulus (<185 Poin)', predikatLabel:'TIDAK LULUS (<185 POIN)', tierCode:'BELOW', tierName:'Nilai D · Tidak Lulus (<185 Poin)', badgeClass:'below', isPassed:false, nextHint:`Kurang ${185 - pts} poin lagi untuk mencapai batas minimum lulus (185 Poin)` };
+  }
+  return _v105OrigEvaluateGrade(points);
+};
+
+const _v105OrigGetCatPts = getOfficialCategoryPoints;
+getOfficialCategoryPoints = function(catStr, extraMeta){
+  const c = String(catStr || '').toLowerCase();
+  if(c.includes('video promosi') || c.includes('growth space')) return 25;
+  if(c.includes('lomba narasi')) return 25;
+  if(c.includes('final journey') && (c.includes('batch 8') || c.includes('20 poin'))) return 20;
+  if(c.includes('final group project') || c.includes('proyek akhir') || c.includes('proyek kelompok')) return 40;
+  if(c.includes('referral') || (extraMeta && extraMeta.is_referral_claim)) return 20;
+  if(c.includes('mindful morning')) return 15;
+  if(c.includes('sesi tambahan') || c.includes('event publik') || c.includes('onboarding')) return 15;
+  if(c.includes('estafet') || c.includes('fast-task') || c.includes('media partner') || c.includes('inisiatif')) return 10;
+  return _v105OrigGetCatPts(catStr, extraMeta);
+};
+
+const _v105OrigComputeSiakad = computeSiakadAcademicRecord;
+computeSiakadAcademicRecord = function(studentObj){
+  const rec = _v105OrigComputeSiakad(studentObj);
+  const bNum = getStudentBatchNumber(studentObj || rec);
+  if(bNum >= 8){
+    const dailyDays = Math.min(30, Math.max(0, Number(rec.emaDays || 0)));
+    const dailyCheckinPts = dailyDays * 5;
+    const totalB8 = Number(rec.official_base_total || 0) + Number(rec.newAddedTotal || 0) + dailyCheckinPts;
+    const g8 = evaluateOfficialAmaGrade(totalB8, 8);
+    rec.batch_number = 8;
+    rec.dailyCheckinPts = dailyCheckinPts;
+    rec.totalTokens = totalB8;
+    rec.trackerPts = totalB8;
+    rec.tracker_points = totalB8;
+    rec.finalScore = totalB8;
+    rec.gradeLetter = g8.gradeLetter;
+    rec.gpa = g8.gpa;
+    rec.shortPredicate = g8.shortPredicate;
+    rec.fullPredicate = g8.fullPredicate;
+    rec.predikatLabel = g8.predikatLabel;
+    rec.tierCode = g8.tierCode;
+    rec.tierName = g8.tierName;
+    rec.badgeClass = g8.badgeClass;
+    rec.isPassed = g8.isPassed;
+    rec.nextHint = g8.nextHint;
+  }
+  return rec;
+};
+
+function applyBatch8TrackerOptionsIfNeeded(){
+  try {
+    const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+    const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, profile?.email || '') : null;
+    if(getStudentBatchNumber(matched) < 8) return;
+    const sel = document.getElementById('sfCategory');
+    if(!sel || sel.dataset.batch8Applied === '1') return;
+    sel.dataset.batch8Applied = '1';
+    sel.innerHTML = `
+      <option value="zoom">1. [WAJIB] Kehadiran Onboarding Night — Zoom (+15 Poin)</option>
+      <option value="wajib_video_gs">2. [WAJIB] Video Promosi AwareMind Growth Space (+25 Poin)</option>
+      <option value="wajib_b8_final">3. [WAJIB] Final Journey Post — Before vs. After Collab @awaremind.id (+20 Poin)</option>
+      <option value="project">4. [WAJIB] Final Group Project — Karya Kelompok (+40 Poin)</option>
+      <option value="bonus_narasi">5. [BONUS] Lomba Narasi AwareMind (+25 Poin / karya)</option>
+      <option value="referral">6. [BONUS] Referral Growth Space &amp; Event Publik (+20 Poin / orang)</option>
+      <option value="bonus_sesi">7. [BONUS] Partisipasi Sesi Tambahan / Event Publik (+15 Poin / sesi)</option>
+      <option value="bonus_mindful_morning">8. [BONUS] Mindful Morning Challenge — Mini Vlog (+15 Poin / karya)</option>
+      <option value="promosi">9. [BONUS] Misi Estafet Open Recruitment AMA Batch 9 (+10 Poin / tugas)</option>
+      <option value="inisiatif">10. [BONUS] Postingan Inisiatif Ekstra #NoMoreBrainRot (+10 Poin / konten)</option>
+      <option value="bonus_fast_pr">11. [BONUS] Fast-Task PR Media Partner (+10 Poin / tugas)</option>
+    `;
+    sel.addEventListener('change', () => {
+      const v = sel.value;
+      document.querySelectorAll('.sf-branch').forEach(el => el.classList.add('hidden'));
+      if(v === 'zoom' || v === 'bonus_sesi') document.getElementById('sfBranch-zoom')?.classList.remove('hidden');
+      else if(v === 'project') document.getElementById('sfBranch-project')?.classList.remove('hidden');
+      else if(v === 'referral') document.getElementById('sfBranch-referral')?.classList.remove('hidden');
+      else if(v === 'wajib_b8_final' || v === 'wajib_video_gs') document.getElementById('sfBranch-wajib')?.classList.remove('hidden');
+      else if(v === 'bonus_mindful_morning') document.getElementById('sfBranch-challenge')?.classList.remove('hidden');
+      else document.getElementById('sfBranch-inisiatif')?.classList.remove('hidden');
+    });
+  } catch(e){}
+}
+setInterval(applyBatch8TrackerOptionsIfNeeded, 1500);
+
+
+// ============================================================================
+// V10.6 BATCH 8 OFFICIAL 87 AMBASSADORS + STRICT 3-STAGE HARD GATE (WIB)
+// - Hari 1 (1 Des 2026): Wajib Pre-Test sebelum semua fitur terbuka
+// - Hari 15 (15 Des 2026 00:00 WIB): Otomatis mengunci semua fitur sampai Mid-Test diisi
+// - Hari 30 (30 Des 2026 00:00 WIB): Otomatis mengunci semua fitur sampai Post-Test diisi
+// - Bukti SS Pre/Mid/Post-Test Batch 8 WAJIB Link Google Drive valid (anti hilang)
+// ============================================================================
+const OFFICIAL_BATCH8_87_ROSTER = [{"code": "AMA8-001", "name": "Deswiti Ikka Yana Ashri Widodo", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-DESWITI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "deswitiikka32@gmail.com", "ba_uuid": "d20f1725-c1c9-5314-9660-945b2d86c011"}, {"code": "AMA8-002", "name": "Farah Az-Zahra Permana Putri", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-FARAH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "farahpermana06@gmail.com", "ba_uuid": "e03cd325-d95e-5d9b-a42d-96d570d02eb1"}, {"code": "AMA8-003", "name": "Amelia Nabila Putri", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-AMELIA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "amelianabilaxstudyreal@gmail.com", "ba_uuid": "4830fe3d-b10c-5950-be63-8b1ef4f4b7dd"}, {"code": "AMA8-004", "name": "Vanesa Febriani", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-VANESA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "vanesafebriani12@gmail.com", "ba_uuid": "a4201e8a-0074-5dc4-9b8f-bf57ddaa3f46"}, {"code": "AMA8-005", "name": "Besse elis", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-BESSE", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "besseelis2@gmail.com", "ba_uuid": "3dec7cb7-4ed2-58b4-8924-52f75df9d01f"}, {"code": "AMA8-006", "name": "Sara Floweros Anggi Malau, AMD. AB", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-SARA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "saramalau24@gmail.com", "ba_uuid": "bddfbb69-ad4a-5cfb-96c8-71521b9dbeef"}, {"code": "AMA8-007", "name": "Mifta Nur Khasanah", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-MIFTA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "miftakhasanah1255@gmail.com", "ba_uuid": "98a87568-fcee-5d86-843d-27d39984a413"}, {"code": "AMA8-008", "name": "Hikmah Saraswati Panggabean", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-HIKMAH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "hikmahsaraswatipanggabean@gmail.com", "ba_uuid": "b3248a87-2fcd-59cf-83e1-659a66aab05f"}, {"code": "AMA8-009", "name": "Nur Maida Salsabila", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-NUR", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "maedasalsa45@gmail.com", "ba_uuid": "5e4410c9-64ee-56e9-80ff-b70eda2bcf59"}, {"code": "AMA8-010", "name": "Fiyoratama Nur Irwansyah", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-FIYORATAMA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "fiyoratamamtsnkoci@gmail.com", "ba_uuid": "e5f1c242-8a0a-5eaa-94d6-86d0af376633"}, {"code": "AMA8-011", "name": "Sarah Suci Aulia Sitohang", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-SARAH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "sarahsuciauliasitohang@gmail.com", "ba_uuid": "fedad43d-80ec-5341-ab89-89a270db9fe6"}, {"code": "AMA8-012", "name": "Mirza Farrel Danendra", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-MIRZA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "mfdfarrel123@gmail.com", "ba_uuid": "d29ab073-0227-51f5-841b-53f9230c724c"}, {"code": "AMA8-013", "name": "Azzalea Disti Maheswari", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-AZZALEA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "zaleaaa060@gmail.com", "ba_uuid": "841cdfa7-1587-591f-96ec-ea0a8dc6b5cb"}, {"code": "AMA8-014", "name": "Zahratul Ade Yulia", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-ZAHRATUL", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "zahratuladeyulia35@gmail.com", "ba_uuid": "5e80c654-f097-5f7a-8fcb-e15c6b58a3ad"}, {"code": "AMA8-015", "name": "Nadila fatmawati", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-NADILA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "nadilafatmawati431@gmail.com", "ba_uuid": "ccafb24d-9874-5701-9d97-0163ce84dfae"}, {"code": "AMA8-016", "name": "Ridha Aulaya", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-RIDHA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "ridhaaulaya2610@gmail.com", "ba_uuid": "bf3745f7-525f-577c-b5b8-428e564592e6"}, {"code": "AMA8-017", "name": "Sifa Nur Anisyah", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-SIFA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "sifanuranisyah23@gmail.com", "ba_uuid": "5e842cbe-26b3-5764-9442-302f75e5a80c"}, {"code": "AMA8-018", "name": "Nela Anggraini", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-NELA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "anggraininela480@gmail.com", "ba_uuid": "21bb6346-fe2e-5e0d-8e72-ddf67b86d084"}, {"code": "AMA8-019", "name": "Aisyah Zariani", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-AISYAH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "zarianiaisyah@gmail.com", "ba_uuid": "21f5f13a-2d55-59a1-98e9-285ab29d2be6"}, {"code": "AMA8-020", "name": "Trixshe Margareth Br Turnip", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-TRIXSHE", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "trixshe.turnip@mhs.unsoed.ac.id", "ba_uuid": "9784bd9d-df31-56ec-944f-422a2f74ab0b"}, {"code": "AMA8-021", "name": "Indi Almaulidiyah", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-INDI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "memoriesphoto67@gmail.com", "ba_uuid": "aeb23caa-34a1-50da-bd0c-364ff01291df"}, {"code": "AMA8-022", "name": "Naiya Sofiana", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-NAIYA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "naiyasofiana1512@gmail.com", "ba_uuid": "e0f27058-5586-519a-8a1e-2a00b2c35eb9"}, {"code": "AMA8-023", "name": "muhammad Indrawan", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-MUHAMMAD", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "muhammadindrawan543@gmail.com", "ba_uuid": "b1653614-8fd4-5f50-bac1-26d7f720bd82"}, {"code": "AMA8-024", "name": "Desma Pri Utami", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-DESMA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "desmapriutamiyy@gmail.com", "ba_uuid": "aafa862e-2993-56fa-9f2b-18c61a2163af"}, {"code": "AMA8-025", "name": "Putri Amalia", "team": "DOPAMINE TEAM — Creative Storyteller", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8DOP-PUTRI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "putriamaliaa228@gmail.com", "ba_uuid": "260e25b2-e9b3-5337-bc87-65255144b082"}, {"code": "AMA8-026", "name": "Nabila Khaila Putri", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-NABILA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "khailaputrinabila@gmail.com", "ba_uuid": "46c0c4f3-f07b-52e6-b9e3-203cee08c771"}, {"code": "AMA8-027", "name": "Raden insi yanfa reliana rahardja", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-RADEN", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "radeninsi0@gmail.com", "ba_uuid": "b2feb0bb-dcae-5c3a-8037-5dff1bf4693c"}, {"code": "AMA8-028", "name": "Yuyun Awwalun", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-YUYUN", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "yuyunawwalun@gmail.com", "ba_uuid": "d8aa85fb-04d5-5fe6-a485-4498769bdd33"}, {"code": "AMA8-029", "name": "Novita Sari", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-NOVITA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "novvita.sasa16@gmail.com", "ba_uuid": "cafa88b9-465a-5b56-970b-cd36e27e2520"}, {"code": "AMA8-030", "name": "Mella Yulia Zahra", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-MELLA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "mellayuliyazahra@gmail.com", "ba_uuid": "17cd06d8-dae3-578f-bc82-cb6d44f566ad"}, {"code": "AMA8-031", "name": "Salsabila Hayali", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-SALSABILA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "salsabilahayali32@gmail.com", "ba_uuid": "5399d580-bf04-555d-893a-29708a5db28a"}, {"code": "AMA8-032", "name": "Nyimas Khansa Marfliaeva", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-NYIMAS", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "alruu226@gmail.com", "ba_uuid": "f25ab6a9-3164-5346-9170-e4536826f34d"}, {"code": "AMA8-033", "name": "Nadiya Ghaitsa Arifah", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-NADIYA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "anadiya800@gmail.com", "ba_uuid": "8c46a56d-c1fa-51d5-ad07-b66c988d2cf3"}, {"code": "AMA8-034", "name": "Reyna Farelia Grifit", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-REYNA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "grifitfrla@gmail.com", "ba_uuid": "0e58d4d3-5706-559c-8cbc-b65b498b5dea"}, {"code": "AMA8-035", "name": "Annisa Azzahra", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-ANNISA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "annisaazahraa20@gmail.com", "ba_uuid": "0800d9dd-ac12-5cf7-a3e7-2b5e1d68352a"}, {"code": "AMA8-036", "name": "Adinda Erliana Effendi", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-ADINDA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "xenicallia@gmail.com", "ba_uuid": "36f0eddc-17aa-513f-bc51-4eb1efdc5405"}, {"code": "AMA8-037", "name": "Jihan Salsabila Ramadhani", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-JIHAN", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "jihansalsabilar07@gmail.com", "ba_uuid": "84e33456-25ec-5845-b6c9-3ac186abaeb6"}, {"code": "AMA8-038", "name": "Rizal Febriyanto", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-RIZAL", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "rizal.febriyanto354@gmail.com", "ba_uuid": "fe27ec67-35f3-5b43-835e-f3138b6e0dce"}, {"code": "AMA8-039", "name": "Keysya Nahla Herlina Pane", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-KEYSYA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "keysyanahla964@gmail.com", "ba_uuid": "b12dbd8a-16c3-5394-9d26-dffa4eb2c7f2"}, {"code": "AMA8-040", "name": "Revalina Alisa Safira", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-REVALINA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "carrline0@gmail.com", "ba_uuid": "0af51f8c-078e-5bcd-a088-9d688be7e07d"}, {"code": "AMA8-041", "name": "Vira Pebriani", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-VIRA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "vpebriani5@gmail.com", "ba_uuid": "478d067c-7364-5ee3-ac05-6b3f803a1c40"}, {"code": "AMA8-042", "name": "Arina Marsya", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-ARINA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "arinamrsy@gmail.com", "ba_uuid": "0358c1f4-ab34-5849-a489-a2379b30ab71"}, {"code": "AMA8-043", "name": "Sheila Marselina", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-SHEILA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "marselinasheila87@gmail.com", "ba_uuid": "c4e38a4d-0776-5dcc-96f9-665ceefee934"}, {"code": "AMA8-044", "name": "Dewa Ayu Anggita Saraswati", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-DEWA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "aanggitasaraswati13@gmail.com", "ba_uuid": "4e7fccaf-32fc-5ec1-b104-3c78dfd42353"}, {"code": "AMA8-045", "name": "Dina Husnul Khotimah", "team": "OXYTOCIN TEAM — Ultimate Support System", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8OXY-DINA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "dinahusnuldkv@gmail.com", "ba_uuid": "67f13041-7dfb-5365-85ab-c52143a95fa9"}, {"code": "AMA8-046", "name": "Syifa", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-SYIFA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "syifasriani26@gmail.com", "ba_uuid": "8e682689-bdee-5bab-ae08-85e3859fc077"}, {"code": "AMA8-047", "name": "Glory Yohanna Aritonang", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-GLORY", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "glooazz187@gmail.com", "ba_uuid": "eabf7209-e4ac-57e4-8c24-2ebe938d47f7"}, {"code": "AMA8-048", "name": "Trivena Adelivi", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-TRIVENA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "livineghe@gmail.com", "ba_uuid": "56dc24f1-5bb7-5c91-82c5-585c53ec37f2"}, {"code": "AMA8-049", "name": "Fauzan Afif athahillah", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-FAUZAN", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "fauzanafifathahillah@gmail.com", "ba_uuid": "92cd238a-56ca-51df-a97a-096f88808306"}, {"code": "AMA8-050", "name": "Marsya Hidayah", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-MARSYA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "mrsyahidayah07@gmail.com", "ba_uuid": "1bb937d8-2f0f-5418-b7d2-96d7f2bbd7c8"}, {"code": "AMA8-051", "name": "Nabilah Khodria Azhari", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-NABILAH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "nabiilaah16@gmail.com", "ba_uuid": "327f60b5-fcaa-5ad9-8570-48c332acb639"}, {"code": "AMA8-052", "name": "Nathania Belva Zerlina", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-NATHANIA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "vavathania@gmail.com", "ba_uuid": "42f6f076-83e9-5893-8692-0e869bfe055d"}, {"code": "AMA8-053", "name": "Siti Nur Azizah Huda", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-SITI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "sitinurazizahhuda@apps.ipb.ac.id", "ba_uuid": "8e8d07cb-af98-5648-9615-6f5371cc26c0"}, {"code": "AMA8-054", "name": "Muhammad Azka Fadilah Arifin", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-MUHAMMAD", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "fadilahazka62@gmail.com", "ba_uuid": "3fe555c0-9d74-590f-9348-94e8aee7066d"}, {"code": "AMA8-055", "name": "Adilla Putri Febriani", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-ADILLA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "putriadilla849@gmail.com", "ba_uuid": "446d6cfa-94c3-55ad-851a-72ebc1e3e9d7"}, {"code": "AMA8-056", "name": "Justin Wibisana King", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-JUSTIN", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "bbelajar185@gmail.com", "ba_uuid": "d60815d9-0762-5b44-b05d-6816ac94301d"}, {"code": "AMA8-057", "name": "Ridhatul Qhair", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-RIDHATUL", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "rdririddd@gmail.com", "ba_uuid": "bc55a931-9ba2-520c-8bb9-dad6a5007a5d"}, {"code": "AMA8-058", "name": "Efita Dian Saputri", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-EFITA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "efitadiansaputri7@gmail.com", "ba_uuid": "d5f844c9-25b2-5e63-92ef-cada776a0a0b"}, {"code": "AMA8-059", "name": "Vera Anggraeni", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-VERA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "veraanggraeni113@gmail.com", "ba_uuid": "2cf1b7d0-d05c-5785-a8d2-6ab644d53909"}, {"code": "AMA8-060", "name": "Nazwa Rahmadhani Putri Priyono", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-NAZWA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "nazwarahmadhani408@gmail.com", "ba_uuid": "4236f7d5-b56e-509d-895e-5eda777329c8"}, {"code": "AMA8-061", "name": "Salwa Fitriyani", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-SALWA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "salwafitriani022@gmail.com", "ba_uuid": "a7aa9ba0-a921-5241-b916-ae1f3d83f953"}, {"code": "AMA8-062", "name": "Shofa Muzdalifah", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-SHOFA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "muzdalifahshofa5@gmail.com", "ba_uuid": "73807b12-2d6e-576d-881f-16df6cf2d454"}, {"code": "AMA8-063", "name": "Miracle Gwyneth Keyla Alow", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-MIRACLE", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "miraclealow931@gmail.com", "ba_uuid": "0396c4ed-20e8-584f-b3f5-8b7ef01fc9fd"}, {"code": "AMA8-064", "name": "Wanda Shafira Fitrianingrum", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-WANDA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "wandashafira10@gmail.com", "ba_uuid": "1dd38a01-b88f-5202-a7aa-327eaa74a853"}, {"code": "AMA8-065", "name": "Dion Pinter Rius Daeli", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-DION", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "diondaeli777@gmail.com", "ba_uuid": "0129e7c1-13a6-58d1-9fce-5377abc35b3e"}, {"code": "AMA8-066", "name": "Muhammad Yusuf Al Hafiz", "team": "SEROTONIN TEAM — Growth Enthusiast", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8SER-YUSUF", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "sufiez255@gmail.com", "ba_uuid": "0331407c-83a0-544e-8232-aac186409a9e"}, {"code": "AMA8-067", "name": "Nafairuz Jein Maharani", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-NAFAIRUZ", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "secondfairuz298@gmail.com", "ba_uuid": "a8f1a660-0a3a-5ee5-85c0-7e6217ee686d"}, {"code": "AMA8-068", "name": "Suci Ramadani", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-SUCI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "suciiramadan1209@gmail.com", "ba_uuid": "4dcd730f-07e7-5925-af19-5c9b9331cd3b"}, {"code": "AMA8-069", "name": "Titin Handayani", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-TITIN", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "titinhand282008@gmail.com", "ba_uuid": "adc242de-c0ba-5b3f-9d03-a2aef7292d24"}, {"code": "AMA8-070", "name": "Yunisa Ramdaniah", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-YUNISA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "yunisaramdaniah@gmail.com", "ba_uuid": "d8ecf7b9-adc5-512b-b36a-3b451d8d1d76"}, {"code": "AMA8-071", "name": "Luh Mawar Julya Citra Darmayanti", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-LUH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "mwrmawarj@gmail.com", "ba_uuid": "f7a9fe4f-e3f8-5f15-853e-4e1e9cf3f0a4"}, {"code": "AMA8-072", "name": "Alifia Fahranizatami Setiyawan", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-ALIFIA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "aalifiafahraniza@gmail.com", "ba_uuid": "1a1ea126-fa01-5295-a469-4d31a9c1ca64"}, {"code": "AMA8-073", "name": "Rasya Aditya Kris Saputra", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-RASYA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "rasyapky22@gmail.com", "ba_uuid": "90c080d2-3343-580a-9887-0aa258762167"}, {"code": "AMA8-074", "name": "Tri Wulandari", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-TRI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "wulantridari22@gmail.com", "ba_uuid": "0a016adb-4182-5c11-a2ef-9882bd9c198a"}, {"code": "AMA8-075", "name": "Fira Mutiara Islami", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-FIRA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "mutiaraislamifira@gmail.com", "ba_uuid": "cd6e5037-b537-5e64-af97-f0afd14ce954"}, {"code": "AMA8-076", "name": "Sri Lapipah", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-SRI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "srilapipah06@gmail.com", "ba_uuid": "1ef3e25b-eea9-555d-8d14-f50a9e01b20e"}, {"code": "AMA8-077", "name": "Nyiayu Luthfiyah Nurjannah", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-NYIAYU", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "nyiayuuuluthfiyahhh@gmail.com", "ba_uuid": "92eb2297-e2e7-57b6-bbb3-cdef17b8d3f8"}, {"code": "AMA8-078", "name": "Nabilatul Karomah", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-NABILATUL", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "nnabilaxy29@gmail.com", "ba_uuid": "5c0549da-18fb-5c92-8f01-089d29e6c476"}, {"code": "AMA8-079", "name": "Tyaga Nararya Trobali", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-TYAGA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "lvvllyxxu@gmail.com", "ba_uuid": "8c88328e-5b6d-5d54-8695-61ed94936848"}, {"code": "AMA8-080", "name": "Naila Widiya Sari", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-NAILA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "nailawidiya4@gmail.com", "ba_uuid": "9d4c4b18-516b-5aac-80f5-fa93330e75cb"}, {"code": "AMA8-081", "name": "fitroh khoirotunnisa", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-FITROH", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "ffitroh286@gmail.com", "ba_uuid": "49b321b1-cdd6-55e2-a674-c5bead452722"}, {"code": "AMA8-082", "name": "Keisya Anafiu", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-KEISYA", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "keisyaanafiu6@gmail.com", "ba_uuid": "045b9580-bf7c-5e0f-992c-3c07b0a2c059"}, {"code": "AMA8-083", "name": "Selvi Safira Pritami", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-SELVI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "selfiplg4@gmail.com", "ba_uuid": "0135646a-ecd8-5cd2-ac1b-c8619c524870"}, {"code": "AMA8-084", "name": "Rehani Aidillah Fitri", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-REHANI", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "rehaniaidillah1@gmail.com", "ba_uuid": "2eb7a7ec-3f61-55e7-85a9-6764aafefd32"}, {"code": "AMA8-085", "name": "Febinir Malasari", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-FEBINIR", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "febinirmalasari18@gmail.com", "ba_uuid": "370720eb-136f-5eda-824f-9d4829f5fb03"}, {"code": "AMA8-086", "name": "Abdul Mukhtar", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-ABDUL", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "aap40820@gmail.com", "ba_uuid": "d93bee12-c285-520e-8bea-7f85334a3d6a"}, {"code": "AMA8-087", "name": "Phang Imannuel Jonathan", "team": "ENDORPHIN TEAM — Resilient Action-Taker", "role": "Ambassador (Anggota Tim)", "referral_code": "AMA8END-PHANG", "batch_number": 8, "cohort_status": "active", "zoom_count": 0, "inisiatif_count": 0, "wajib_count": 0, "challenge_count": 0, "captain_count": 0, "total_reports": 0, "base_zoom_pts": 0, "base_wajib_pts": 0, "base_challenge_pts": 0, "base_inisiatif_pts": 0, "base_referral_pts": 0, "base_final_project_pts": 0, "base_cohort_pts": 0, "official_base_total": 0, "tracker_points": 0, "ema_days": 0, "avg_wellbeing": 0, "avg_cortisol": 0, "screen_time_pre": 0, "screen_time_post": 0, "email": "phangjonathan25@gmail.com", "ba_uuid": "30b74959-8216-5103-94f0-5bab853be1c9"}];
+
+(function registerOfficialBatch8Roster(){
+  try {
+    OFFICIAL_BATCH8_87_ROSTER.forEach(b8 => {
+      const exists = INITIAL_BATCH7_ROSTER.some(x => x.code === b8.code || (x.email && x.email.toLowerCase() === b8.email));
+      if(!exists) INITIAL_BATCH7_ROSTER.push(b8);
+      if(typeof OFFICIAL_BA_EMAIL_MAP !== 'undefined') {
+        OFFICIAL_BA_EMAIL_MAP[b8.email] = b8.name;
+        if(b8.email === 'memoriesphoto67@gmail.com') OFFICIAL_BA_EMAIL_MAP['memoriesphoto67@gmaip.com'] = b8.name;
+      }
+      if(typeof OFFICIAL_NAME_TO_EMAIL_MAP !== 'undefined' && typeof normalizeBaStr === 'function') {
+        OFFICIAL_NAME_TO_EMAIL_MAP[normalizeBaStr(b8.name)] = b8.email;
+      }
+      if(typeof OFFICIAL_DOCX_REFERRAL_MAP !== 'undefined' && typeof normalizeBaStr === 'function') {
+        OFFICIAL_DOCX_REFERRAL_MAP[normalizeBaStr(b8.name)] = b8.referral_code;
+      }
+    });
+    if(typeof siakadRoster !== 'undefined' && Array.isArray(siakadRoster)) {
+      OFFICIAL_BATCH8_87_ROSTER.forEach(b8 => {
+        if(!siakadRoster.some(x => x.code === b8.code)) siakadRoster.push({...b8});
+      });
+    }
+  } catch(e){}
+})();
+
+function getJakartaDateYmd(){
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const y = parts.find(p => p.type === 'year')?.value || '2026';
+    const m = parts.find(p => p.type === 'month')?.value || '12';
+    const d = parts.find(p => p.type === 'day')?.value || '01';
+    return `${y}-${m}-${d}`;
+  } catch(e) {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function getBatch8RequiredHardGateStage(){
+  try {
+    const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+    const curEmail = String(profile?.email || '').trim().toLowerCase();
+    const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
+    if(!matched || getStudentBatchNumber(matched) < 8) return null;
+
+    const saved = typeof getSavedPsychAssessments === 'function' ? getSavedPsychAssessments() : {};
+    const todayWib = getJakartaDateYmd();
+
+    // 1. Hari ke-1 dan seterusnya: WAJIB Pre-Test dulu sebelum akses fitur lain
+    if(!saved.pretest) {
+      return {
+        stage: 'pretest',
+        title: 'AKSES TERKUNCI — WAJIB ISI PRE-TEST (HARI KE-1 BATCH 8)',
+        desc: 'Sebelum membuka Tracker, Daily SoulCheck, atau fitur lainnya, seluruh Duta Batch 8 wajib menyelesaikan Babak 1 (Pre-Test) lengkap dengan Link Google Drive screenshot Waktu Layar.'
+      };
+    }
+    // 2. Tepat Hari ke-15 (15 Desember 2026 00:00 WIB): Otomatis mengunci semua fitur sampai Mid-Test selesai
+    if(todayWib >= '2026-12-15' && !saved.midtest) {
+      return {
+        stage: 'midtest',
+        title: 'AKSES TERKUNCI — WAJIB ISI MID-TEST (HARI KE-15 · 15 DES 2026)',
+        desc: 'Sudah memasuki Hari ke-15 Batch 8 (00:00 WIB). Seluruh fitur Tracker dan SoulCheck terkunci sementara sampai kamu menyelesaikan Babak 2 (Mid-Test) beserta Link Google Drive screenshot Waktu Layar.'
+      };
+    }
+    // 3. Tepat Hari ke-30 (30 Desember 2026 00:00 WIB): Otomatis mengunci semua fitur sampai Post-Test selesai
+    if(todayWib >= '2026-12-30' && !saved.posttest) {
+      return {
+        stage: 'posttest',
+        title: 'AKSES TERKUNCI — WAJIB ISI POST-TEST (HARI KE-30 · 30 DES 2026)',
+        desc: 'Sudah memasuki Hari ke-30 Batch 8 (00:00 WIB). Seluruh fitur terkunci sampai kamu menyelesaikan Babak 3 (Post-Test) beserta Link Google Drive screenshot Waktu Layar sebagai syarat kelulusan.'
+      };
+    }
+    return null;
+  } catch(e) { return null; }
+}
+
+function enforceBatch8HardGateUi(){
+  try {
+    const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+    const curEmail = String(profile?.email || '').trim().toLowerCase();
+    const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
+    if(!matched || getStudentBatchNumber(matched) < 8) return;
+
+    const todayWib = getJakartaDateYmd();
+    const saved = typeof getSavedPsychAssessments === 'function' ? getSavedPsychAssessments() : {};
+
+    // Kunci tombol Mid-Test sebelum 15 Des 2026 & Post-Test sebelum 30 Des 2026 (anti buka asal-asalan)
+    document.querySelectorAll('[data-psych-stage]').forEach(btn => {
+      const st = btn.getAttribute('data-psych-stage');
+      if(st === 'midtest' && todayWib < '2026-12-15' && !saved.midtest) {
+        btn.disabled = true;
+        btn.style.opacity = '0.5';
+        btn.title = 'Mid-Test Batch 8 baru terbuka tepat 15 Desember 2026 pukul 00:00 WIB';
+      } else if(st === 'posttest' && todayWib < '2026-12-30' && !saved.posttest) {
+        btn.disabled = true;
+        btn.style.opacity = '0.5';
+        btn.title = 'Post-Test Batch 8 baru terbuka tepat 30 Desember 2026 pukul 00:00 WIB';
+      } else {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+      }
+    });
+
+    // Tampilkan / sembunyikan banner Hard Gate
+    let banner = document.getElementById('b8HardGateBanner');
+    const gate = getBatch8RequiredHardGateStage();
+    if(gate) {
+      if(!banner) {
+        banner = document.createElement('div');
+        banner.id = 'b8HardGateBanner';
+        banner.style.cssText = 'position:sticky;top:0;z-index:999;background:#7f1d1d;color:#fff;padding:12px 16px;border-radius:12px;margin:0 0 12px;font-size:12.5px;line-height:1.5;box-shadow:0 6px 18px rgba(127,29,29,0.25);';
+        const psychView = document.getElementById('view-kenalidiri') || document.querySelector('main');
+        if(psychView) psychView.prepend(banner);
+      }
+      banner.style.display = 'block';
+      banner.innerHTML = `<div style="font-weight:800;letter-spacing:0.3px;margin-bottom:4px;">${gate.title}</div><div>${gate.desc}</div>`;
+
+      // Paksa arahkan langsung ke tab Kenali Diri & tahap yang wajib diisi!
+      if(typeof setView === 'function') {
+        const activePsych = document.getElementById('view-kenalidiri');
+        if(activePsych && activePsych.classList.contains('hidden')) setView('kenalidiri');
+      }
+      if(typeof currentPsychStage !== 'undefined' && currentPsychStage !== gate.stage) {
+        currentPsychStage = gate.stage;
+        if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
+      }
+      // Visual lock pada tombol navigasi lain
+      document.querySelectorAll('[data-view]').forEach(navBtn => {
+        const targetV = navBtn.getAttribute('data-view');
+        if(targetV && targetV !== 'kenalidiri') {
+          navBtn.style.opacity = '0.45';
+        } else {
+          navBtn.style.opacity = '1';
+        }
+      });
+    } else {
+      if(banner) banner.style.display = 'none';
+      document.querySelectorAll('[data-view]').forEach(navBtn => { navBtn.style.opacity = '1'; });
+    }
+  } catch(e){}
+}
+
+// Pencegat navigasi tab (Hard Lock): Duta Batch 8 tidak bisa berpindah ke tab lain selama gate aktif
+if(typeof setView === 'function') {
+  const _v106OrigSetView = setView;
+  setView = function(viewName){
+    const gate = getBatch8RequiredHardGateStage();
+    if(gate && viewName !== 'kenalidiri') {
+      if(typeof toast === 'function') toast('Fitur terkunci! Selesaikan ' + gate.stage.toUpperCase() + ' terlebih dahulu.');
+      _v106OrigSetView('kenalidiri');
+      enforceBatch8HardGateUi();
+      return;
+    }
+    _v106OrigSetView(viewName);
+    enforceBatch8HardGateUi();
+  };
+}
+
+// Pencegat submit Pre/Mid/Post-Test khusus Batch 8: WAJIB Link Google Drive valid (https://...) agar bukti SS tidak pernah hilang!
+document.getElementById('submitPsychometricBtn')?.addEventListener('click', function(ev){
+  try {
+    const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+    const curEmail = String(profile?.email || '').trim().toLowerCase();
+    const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
+    if(!matched || getStudentBatchNumber(matched) < 8) return;
+
+    const todayWib = getJakartaDateYmd();
+    if(currentPsychStage === 'midtest' && todayWib < '2026-12-15') {
+      ev.stopImmediatePropagation(); ev.preventDefault();
+      toast('Mid-Test Batch 8 baru dibuka tepat tanggal 15 Desember 2026 pukul 00:00 WIB.');
+      return false;
+    }
+    if(currentPsychStage === 'posttest' && todayWib < '2026-12-30') {
+      ev.stopImmediatePropagation(); ev.preventDefault();
+      toast('Post-Test Batch 8 baru dibuka tepat tanggal 30 Desember 2026 pukul 00:00 WIB.');
+      return false;
+    }
+
+    const proofUrlVal = String($('#psychStProofUrl')?.value || '').trim();
+    const isValidDriveOrHttp = /^https?:\/\/.+/i.test(proofUrlVal);
+    if(!isValidDriveOrHttp) {
+      ev.stopImmediatePropagation(); ev.preventDefault();
+      const box = $('#psychStProofBox');
+      if(box) {
+        box.style.borderColor = '#e11d48';
+        box.scrollIntoView({behavior: 'smooth', block: 'center'});
+      }
+      toast('Khusus Batch 8: WAJIB menempel Link Google Drive bukti Screenshot Waktu Layar (https://drive.google.com/...) agar bukti selalu dapat diverifikasi admin!');
+      return false;
+    }
+  } catch(e){}
+}, true);
+
+// Cek otomatis setiap 3 detik (termasuk tepat saat jam 23:59 -> 00:00 WIB pergantian tanggal 15 Des & 30 Des!)
+setInterval(enforceBatch8HardGateUi, 3000);
+setTimeout(enforceBatch8HardGateUi, 1200);
 
 </script>
 </body></html>
