@@ -1058,21 +1058,18 @@ a{overflow-wrap:anywhere}
       </div>
 
       <form id="authForm" novalidate>
-        <div class="field" id="officialBaSelectorAuthWrap" style="background:#faf5ff;border:1.5px solid #d8b4fe;padding:12px 14px;border-radius:14px;margin-bottom:14px;">
-          <label for="authOfficialBaSelect" style="color:#4c1d95;font-weight:800;font-size:12px;display:block;margin-bottom:6px;">
-            Pilih Nama Resmi Duta AMA Batch 7 (Otomatis Sinkron Poin Awal Resmi)
-          </label>
-          <select id="authOfficialBaSelect" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #c4b5fd;font-weight:700;color:#1e162b;background:#fff;font-size:13px;">
-            <option value="">-- Pilih Nama Lengkap Resmimu dari 72 Duta Batch 7 --</option>
+        <div class="field" id="officialBaSelectorAuthWrap" style="background:#f8fafc;border:1px solid #cbd5e1;padding:11px 14px;border-radius:12px;margin-bottom:14px;">
+          <select id="authOfficialBaSelect" style="display:none;" aria-hidden="true">
+            <option value=""></option>
           </select>
-          <div id="authOfficialBaPreview" style="font-size:11.5px;color:#5b21b6;margin-top:6px;font-weight:700;line-height:1.4;">
-            Pilih namamu di atas agar poin awal resmi dari Spreadsheet Penilaian langsung terhubung (tidak mulai dari 0).
+          <div id="authOfficialBaPreview" style="font-size:12px;color:#334155;font-weight:600;line-height:1.45;">
+            Ketik <strong>email yang kamu daftarkan di spreadsheet</strong> — sistem otomatis mengenali Nama Lengkap, Divisi, dan Kode Referral resmi AMA Batch 8 kamu.
           </div>
         </div>
 
         <div id="registerFields" class="hidden">
           <div class="field">
-            <label for="regName">Nama Lengkap Resmi Duta (Sesuai Data AMA Batch 7)</label>
+            <label for="regName">Nama Lengkap Resmi Duta (AMA Batch 8 / Alumni Batch 7)</label>
             <input id="regName" name="display_name" type="text" list="batch7NamesList" placeholder="Pilih dari daftar di atas atau ketik nama lengkap resmimu..." autocomplete="name">
           </div>
           <div class="field">
@@ -1544,7 +1541,7 @@ a{overflow-wrap:anywhere}
               <strong style="font-size:13px;color:#fde68a;display:block;margin-top:3px;" id="streakBadge">Tier 1</strong>
             </div>
             <div>
-              <div style="font-size:11px;opacity:0.8;margin-bottom:2px;">Total Laporan Batch 7</div>
+              <div style="font-size:11px;opacity:0.8;margin-bottom:2px;">Total Laporan Angkatan</div>
               <strong style="font-size:18px;" id="totalCohortReports">314</strong>
             </div>
           </div>
@@ -1553,7 +1550,7 @@ a{overflow-wrap:anywhere}
         </div>
 
         <div class="card">
-          <div class="kicker">Klasemen Angkatan AMA Batch 7 (Real-Time)</div>
+          <div class="kicker">Klasemen Angkatan AMA Batch 8 &amp; 7 (Real-Time)</div>
           <div class="title">Akumulasi Laporan &amp; Poin Divisi</div>
           <div id="teamStandingsBox" style="display:grid;gap:9px;margin-top:10px;"></div>
         </div>
@@ -1564,7 +1561,7 @@ a{overflow-wrap:anywhere}
       <div class="card" style="margin-bottom:18px;border:1px solid #d8cef0;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
           <div style="flex:1 1 240px;min-width:min(100%,240px);">
-            <div class="kicker" style="color:var(--am-dark);">Keaktifan &amp; Klasemen Duta Batch 7</div>
+            <div class="kicker" style="color:var(--am-dark);">Keaktifan &amp; Klasemen Duta AMA</div>
             <div class="title" style="margin-bottom:2px;">Pantauan Keaktifan Hari Ini &amp; Peringkat Duta (Harian · Mingguan · Bulanan · Streak)</div>
             <p style="font-size:12px;color:var(--muted);margin:0;">Menampilkan siapa saja duta yang sudah mengisi Daily SoulCheck maupun Link Tracker hari ini, beserta klasemen poin dan konsistensi streak.</p>
           </div>
@@ -1666,7 +1663,7 @@ a{overflow-wrap:anywhere}
           <div class="grid g2">
             <div class="field">
               <label for="sfFullName">Nama Lengkap Duta</label>
-              <input type="text" id="sfFullName" list="amaBatch7NamesList" placeholder="Ketik atau pilih namamu dari 72 Duta Batch 7"><datalist id="amaBatch7NamesList"></datalist>
+              <input type="text" id="sfFullName" list="amaBatch7NamesList" placeholder="Ketik atau pilih nama lengkap resmimu (Batch 8 / Batch 7)"><datalist id="amaBatch7NamesList"></datalist>
             </div>
             <div class="field">
               <label for="sfRole">Posisi di Tim</label>
@@ -1981,7 +1978,7 @@ a{overflow-wrap:anywhere}
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
             <div>
               <div class="kicker">Galeri Karya &amp; Keaktifan Duta</div>
-              <div class="title" style="margin-bottom:0;">Portofolio Angkatan AMA Batch 7</div>
+              <div class="title" style="margin-bottom:0;">Portofolio Angkatan AMA</div>
             </div>
             <button type="button" class="btn soft hidden" id="exportSuperFormCsvBtn" style="padding:7px 12px;font-size:11.5px;font-weight:700;">Unduh CSV</button>
           </div>
@@ -2066,7 +2063,7 @@ a{overflow-wrap:anywhere}
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
             <div>
               <div class="kicker">Transkrip Capaian &amp; Portofolio Duta</div>
-              <div class="title" style="margin-bottom:0;">Rincian Penilaian Komponen Kurikulum AMA Batch 7</div>
+              <div class="title" style="margin-bottom:0;">Rincian Penilaian Komponen Kurikulum AMA</div>
             </div>
             <div style="display:flex;gap:8px;" class="no-print">
               <button type="button" class="btn soft" onclick="window.print()" style="padding:8px 14px;font-size:12px;font-weight:700;">Cetak KHS &amp; Sertifikat (PDF)</button>
@@ -10112,6 +10109,24 @@ const OFFICIAL_BATCH8_87_ROSTER = [{"code": "AMA8-001", "name": "Deswiti Ikka Ya
         if(!siakadRoster.some(x => x.code === b8.code)) siakadRoster.push({...b8});
       });
     }
+    // Segera isi ulang dropdown Login/Daftar (#authOfficialBaSelect) dengan 87 Duta Batch 8 di urutan paling atas!
+    const authSel = document.getElementById('authOfficialBaSelect');
+    if(authSel) {
+      const b8Opts = OFFICIAL_BATCH8_87_ROSTER.map(r => `<option value="${r.name.replace(/"/g,'&quot;')}">[Batch 8] ${r.name} — ${r.referral_code}</option>`).join('');
+      const b7List = INITIAL_BATCH7_ROSTER.filter(r => Number(r.batch_number || 7) < 8 && !String(r.code||'').startsWith('AMA8'));
+      const b7Opts = b7List.map(r => `<option value="${r.name.replace(/"/g,'&quot;')}">[Alumni Batch 7] ${r.name} — ${r.referral_code}</option>`).join('');
+      authSel.innerHTML = `<option value="">-- Pilih Nama Lengkap Resmimu (87 Duta Batch 8 &amp; Alumni Batch 7) --</option>`
+        + `<optgroup label="AMA BATCH 8 — AKTIF (87 DUTA)">${b8Opts}</optgroup>`
+        + `<optgroup label="AMA BATCH 7 — ALUMNI (72 DUTA)">${b7Opts}</optgroup>`;
+    }
+    // Segera perbarui juga datalist nama pada Tracker & form
+    ['batch7NamesList', 'amaBatch7NamesList'].forEach(dlId => {
+      const dl = document.getElementById(dlId);
+      if(dl) {
+        dl.innerHTML = INITIAL_BATCH7_ROSTER.map(r => `<option value="${r.name.replace(/"/g,'&quot;')}">`).join('');
+      }
+    });
+    if(typeof renderLiveCohortLeaderboard === 'function') renderLiveCohortLeaderboard();
   } catch(e){}
 })();
 
@@ -10287,6 +10302,89 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
 // Cek otomatis setiap 3 detik (termasuk tepat saat jam 23:59 -> 00:00 WIB pergantian tanggal 15 Des & 30 Des!)
 setInterval(enforceBatch8HardGateUi, 3000);
 setTimeout(enforceBatch8HardGateUi, 1200);
+
+
+// ============================================================================
+// V10.7 CLEAN EMAIL AUTO-DETECT (TANPA DROPDOWN RAMAI — OTOMATIS BATCH 7/8/9/10+)
+// ============================================================================
+(function initCleanEmailAutoDetect(){
+  let _sbEmailTimer = null;
+  async function resolveBaByEmailLive(rawEmail){
+    const em = String(rawEmail || '').trim().toLowerCase();
+    const prev = document.getElementById('authOfficialBaPreview');
+    const wrap = document.getElementById('officialBaSelectorAuthWrap');
+    const sel = document.getElementById('authOfficialBaSelect');
+    const regName = document.getElementById('regName');
+    if(!em || !em.includes('@')){
+      if(prev){
+        prev.style.color = '#334155';
+        prev.innerHTML = 'Ketik <strong>email yang kamu daftarkan di spreadsheet</strong> — sistem otomatis mengenali Nama Lengkap, Divisi, dan Kode Referral resmi AMA Batch 8 kamu.';
+      }
+      if(wrap){ wrap.style.background = '#f8fafc'; wrap.style.borderColor = '#cbd5e1'; }
+      return;
+    }
+
+    // 1. Cek di daftar tertanam (Batch 7 & Batch 8 + yang sudah ditarik dari Supabase)
+    const lookupEmail = (em === 'memoriesphoto67@gmaip.com') ? 'memoriesphoto67@gmail.com' : em;
+    let found = (INITIAL_BATCH7_ROSTER || []).find(r => String(r.email || '').trim().toLowerCase() === lookupEmail) || null;
+
+    // 2. Jika belum ketemu (misalnya Batch 9 / 10+ yang baru ditambah di Panel Admin), cek langsung ke Supabase!
+    if(!found && typeof sb !== 'undefined' && sb){
+      try {
+        const { data } = await sb.from('ama_ambassador_roster').select('*').ilike('bound_email', lookupEmail).limit(1);
+        if(Array.isArray(data) && data.length > 0){
+          const sr = data[0];
+          found = {
+            code: sr.as_id || 'AMA',
+            name: sr.full_name || '',
+            team: sr.team_name || '',
+            referral_code: sr.referral_code || '',
+            batch_number: Number(sr.batch_number || 8),
+            email: lookupEmail
+          };
+          if(!INITIAL_BATCH7_ROSTER.some(x => x.code === found.code)) INITIAL_BATCH7_ROSTER.push(found);
+          if(typeof OFFICIAL_BA_EMAIL_MAP !== 'undefined') OFFICIAL_BA_EMAIL_MAP[lookupEmail] = found.name;
+        }
+      } catch(e){}
+    }
+
+    if(found){
+      const bNum = typeof getStudentBatchNumber === 'function' ? getStudentBatchNumber(found) : Number(found.batch_number || 8);
+      const teamShort = String(found.team || '').split('—')[0].trim();
+      if(sel){
+        if(![...sel.options].some(o => o.value === found.name)){
+          const opt = document.createElement('option');
+          opt.value = found.name;
+          opt.textContent = found.name;
+          sel.appendChild(opt);
+        }
+        sel.value = found.name;
+      }
+      if(regName && !regName.value.trim()) regName.value = found.name;
+      if(wrap){ wrap.style.background = '#ecfdf5'; wrap.style.borderColor = '#10b981'; }
+      if(prev){
+        prev.style.color = '#065f46';
+        prev.innerHTML = `<strong>Akun Resmi Terdeteksi (AMA Batch ${bNum}):</strong> ${found.name} · ${teamShort} · Kode Referral: <strong>${found.referral_code}</strong>`;
+      }
+    } else {
+      if(wrap){ wrap.style.background = '#fffbeb'; wrap.style.borderColor = '#f59e0b'; }
+      if(prev){
+        prev.style.color = '#92400e';
+        prev.innerHTML = 'Email ini tidak cocok dengan email pendaftaran di spreadsheet resmi AMA Batch 8. Gunakan email yang sama persis atau hubungi Admin.';
+      }
+    }
+  }
+
+  const emailEl = document.getElementById('authEmail');
+  if(emailEl){
+    emailEl.addEventListener('input', () => {
+      clearTimeout(_sbEmailTimer);
+      _sbEmailTimer = setTimeout(() => resolveBaByEmailLive(emailEl.value), 250);
+    });
+    emailEl.addEventListener('blur', () => resolveBaByEmailLive(emailEl.value));
+    if(emailEl.value) resolveBaByEmailLive(emailEl.value);
+  }
+})();
 
 </script>
 </body></html>
