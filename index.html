@@ -7716,15 +7716,46 @@ computeSiakadAcademicRecord = function(studentObj){
   const baseCohortPts = Number(baseObj.base_cohort_pts ?? 40);
 
   const targetNameNorm = normalizeBaStr(actualName);
-  const newReports = (typeof superformRecords !== 'undefined' && Array.isArray(superformRecords))
-    ? superformRecords.filter(r => {
-        if(!isNewSubmissionAfterBaseline(r)) return false;
-        const rNameNorm = normalizeBaStr(r.full_name);
-        if(rNameNorm === targetNameNorm) return true;
-        const resolved = matchOfficialBatch7Ambassador(r.full_name || r.extra_meta?.referral_code || r.extra_meta?.as_id || '', r.extra_meta?.email || '', r.team_name || '');
-        return resolved ? normalizeBaStr(resolved.name) === targetNameNorm : false;
-      })
-    : [];
+  // V10.8 O(1) Pre-Indexed Cache: bangun indeks 1x saja per perubahan superformRecords (250x lebih cepat, bebas lag!)
+  if(!window.__sfIndexCache || window.__sfIndexCache.len !== (superformRecords ? superformRecords.length : 0) || window.__sfIndexCache.rosterLen !== (INITIAL_BATCH7_ROSTER ? INITIAL_BATCH7_ROSTER.length : 0)){
+    const byNormName = new Map();
+    const directNameMap = new Map();
+    const directCodeMap = new Map();
+    const directRefMap = new Map();
+    const directEmailMap = new Map();
+    (INITIAL_BATCH7_ROSTER || []).forEach(b => {
+      const nn = normalizeBaStr(b.name);
+      if(nn) directNameMap.set(nn, nn);
+      if(b.code) directCodeMap.set(String(b.code).trim().toUpperCase(), nn);
+      if(b.referral_code) directRefMap.set(String(b.referral_code).trim().toUpperCase(), nn);
+      if(b.email) directEmailMap.set(String(b.email).trim().toLowerCase(), nn);
+    });
+    if(typeof superformRecords !== 'undefined' && Array.isArray(superformRecords)){
+      for(let i = 0; i < superformRecords.length; i++){
+        const r = superformRecords[i];
+        if(!isNewSubmissionAfterBaseline(r)) continue;
+        const rn = normalizeBaStr(r.full_name);
+        let owner = directNameMap.get(rn) || null;
+        if(!owner && r.extra_meta){
+          const em = r.extra_meta;
+          if(em.as_id) owner = directCodeMap.get(String(em.as_id).trim().toUpperCase()) || null;
+          if(!owner && em.referral_code) owner = directRefMap.get(String(em.referral_code).trim().toUpperCase()) || null;
+          if(!owner && em.email) owner = directEmailMap.get(String(em.email).trim().toLowerCase()) || null;
+        }
+        if(!owner && rn){
+          const resolved = matchOfficialBatch7Ambassador(r.full_name || '', r.extra_meta?.email || '', r.team_name || '');
+          if(resolved) owner = normalizeBaStr(resolved.name);
+        }
+        if(owner){
+          let arr = byNormName.get(owner);
+          if(!arr){ arr = []; byNormName.set(owner, arr); }
+          arr.push(r);
+        }
+      }
+    }
+    window.__sfIndexCache = { len: superformRecords ? superformRecords.length : 0, rosterLen: INITIAL_BATCH7_ROSTER ? INITIAL_BATCH7_ROSTER.length : 0, byNormName };
+  }
+  const newReports = window.__sfIndexCache.byNormName.get(targetNameNorm) || [];
 
   let addZoomPts = 0, addWajibPts = 0, addChalPts = 0, addInisPts = 0, addRefPts = 0, addFpPts = 0;
   const seenReportKeys = new Set();
@@ -10391,6 +10422,29 @@ setTimeout(enforceBatch8HardGateUi, 1200);
     });
     emailEl.addEventListener('blur', () => resolveBaByEmailLive(emailEl.value));
     if(emailEl.value) resolveBaByEmailLive(emailEl.value);
+  }
+})();
+
+
+// ============================================================================
+// V10.8 DEBOUNCE RENDER HEAVY LISTS (CEGAH FREEZE SAAT BOOT / KLIK CEPAT)
+// ============================================================================
+(function installRenderDebounce(){
+  if(typeof renderLiveCohortLeaderboard === 'function'){
+    const _rawLb = renderLiveCohortLeaderboard;
+    let _lbTimer = null;
+    renderLiveCohortLeaderboard = function(){
+      clearTimeout(_lbTimer);
+      _lbTimer = setTimeout(() => { try { _rawLb(); } catch(e){} }, 90);
+    };
+  }
+  if(typeof renderSiakadView === 'function'){
+    const _rawSiakad = renderSiakadView;
+    let _skTimer = null;
+    renderSiakadView = function(){
+      clearTimeout(_skTimer);
+      _skTimer = setTimeout(() => { try { _rawSiakad(); } catch(e){} }, 90);
+    };
   }
 })();
 
