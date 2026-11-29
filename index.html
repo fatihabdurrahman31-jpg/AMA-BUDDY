@@ -7523,7 +7523,7 @@ async function autoFlushAllLocalStorageToBackend(){
 }
 
 setTimeout(autoFlushAllLocalStorageToBackend, 1200);
-setInterval(autoFlushAllLocalStorageToBackend, 15000);
+setInterval(() => { if(!document.hidden) autoFlushAllLocalStorageToBackend(); }, 120000);
 
 const _params = new URLSearchParams(window.location.search);
 if(_params.get('demo') === '1' || _params.get('judge') === '1'){
@@ -8780,7 +8780,7 @@ setTimeout(() => {
   renderSiakadView();
   pullOvernightDataFromSupabaseAndBridgeToSheet(false);
 }, 250);
-setInterval(syncSuperFormFromSupabase, 20000);
+setInterval(() => { if(!document.hidden) syncSuperFormFromSupabase(); }, 180000);
 
 
 
@@ -9520,7 +9520,7 @@ function syncLiveFromGoogleSpreadsheets(){
   fetchGoogleSheetGvizJsonp(LIVE_REKAP_POIN_SHEET_ID, '722101537', '__onLiveRekapPoinGviz');
 }
 setTimeout(syncLiveFromGoogleSpreadsheets, 400);
-setInterval(syncLiveFromGoogleSpreadsheets, 30000);
+setInterval(() => { if(!document.hidden) syncLiveFromGoogleSpreadsheets(); }, 300000);
 
 // Pastikan setiap kali Duta mengirim laporan Tracker baru di Web App (tanggal 17 Nov, 18 Nov, dst.),
 // baris 45-kolom tersebut juga dikirim ke ketiga Spreadsheet (termasuk Spreadsheet Responses `10glIgKoICXm1mia5KseuQe778-Y9aGjyVYKYm-dlrEo`)!
@@ -9728,7 +9728,7 @@ setTimeout(restorePsychDraftFromLocal, 450);
 async function syncDynamicRosterAndAlumniStatusFromSupabase(){
   if(!window.supabase || typeof sb === 'undefined') return;
   try {
-    const { data, error } = await sb.from('ama_ambassador_roster').select('*').order('as_id', { ascending: true }).limit(500);
+    const { data, error } = await sb.from('ama_ambassador_roster').select('as_id,full_name,team_name,position_role,referral_code,batch_number,cohort_status,bound_email,official_base_total,base_zoom_pts,base_wajib_pts,base_challenge_pts,base_inisiatif_pts,base_referral_pts,base_final_project_pts,base_cohort_pts').order('as_id', { ascending: true }).limit(500);
     if(error || !Array.isArray(data) || !data.length) return;
 
     let addedOrChanged = false;
@@ -9890,7 +9890,7 @@ function renderAlumniPortalBadge(){
 
 setTimeout(syncDynamicRosterAndAlumniStatusFromSupabase, 350);
 setTimeout(renderAlumniPortalBadge, 900);
-setInterval(syncDynamicRosterAndAlumniStatusFromSupabase, 60000);
+setInterval(() => { if(!document.hidden) syncDynamicRosterAndAlumniStatusFromSupabase(); }, 300000);
 
 
 // V9.8 BIDIRECTIONAL PSYCHOMETRIC SYNC (PULIHKAN STATUS BABAK 1 DARI SUPABASE & LOCALSTORAGE LAMA)
@@ -10084,7 +10084,7 @@ function applyBatch8TrackerOptionsIfNeeded(){
     });
   } catch(e){}
 }
-setInterval(applyBatch8TrackerOptionsIfNeeded, 1500);
+setInterval(() => { if(!document.hidden) applyBatch8TrackerOptionsIfNeeded(); }, 15000);
 
 
 // ============================================================================
@@ -10308,7 +10308,7 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
 }, true);
 
 // Cek otomatis setiap 3 detik (termasuk tepat saat jam 23:59 -> 00:00 WIB pergantian tanggal 15 Des & 30 Des!)
-setInterval(enforceBatch8HardGateUi, 3000);
+setInterval(() => { if(!document.hidden) enforceBatch8HardGateUi(); }, 30000);
 setTimeout(enforceBatch8HardGateUi, 1200);
 
 
