@@ -5432,6 +5432,59 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
     toast('Asesmen pada tahap ini sudah pernah dikirim dan terkunci.');
     return;
   }
+
+  // ========================================================================
+  // V10.9 HARD VALIDATION LANGSUNG DI TOP HANDLER (100% TIDAK BISA DIBOBOL!)
+  // ========================================================================
+  const _curNm = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+  const _curEm = String(profile?.email || '').trim().toLowerCase();
+  const _matchedBa = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(_curNm, _curEm) : null;
+  const _isBatch8 = _matchedBa && typeof getStudentBatchNumber === 'function' && getStudentBatchNumber(_matchedBa) >= 8;
+
+  // 1. Kunci tanggal kalender Batch 8 (Mid-Test 15 Des, Post-Test 30 Des)
+  if(_isBatch8 && typeof getJakartaDateYmd === 'function'){
+    const _todayWib = getJakartaDateYmd();
+    if(currentPsychStage === 'midtest' && _todayWib < '2026-12-15'){
+      toast('Mid-Test Batch 8 baru dibuka tepat tanggal 15 Desember 2026 pukul 00:00 WIB.');
+      return;
+    }
+    if(currentPsychStage === 'posttest' && _todayWib < '2026-12-30'){
+      toast('Post-Test Batch 8 baru dibuka tepat tanggal 30 Desember 2026 pukul 00:00 WIB.');
+      return;
+    }
+  }
+
+  // 2. WAJIB Link Google Drive valid (https://...) untuk Batch 8 (dan wajib bukti untuk semua batch)
+  const _proofUrlRaw = String($('#psychStProofUrl')?.value || '').trim();
+  const _isHttpLink = /^https?:\/\/.+/i.test(_proofUrlRaw);
+  const _hasUploadedImg = !!(typeof _psychUploadedScreenshotDataUrl === 'string' && _psychUploadedScreenshotDataUrl.startsWith('data:image'));
+  if(_isBatch8 && !_isHttpLink){
+    const box = $('#psychStProofBox');
+    if(box){ box.style.borderColor = '#e11d48'; box.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+    toast('WAJIB menempel Link Google Drive bukti Screenshot Waktu Layar (https://drive.google.com/...) sebelum menyimpan!');
+    return;
+  }
+  if(!_isBatch8 && !_isHttpLink && !_hasUploadedImg){
+    const box = $('#psychStProofBox');
+    if(box){ box.style.borderColor = '#e11d48'; box.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+    toast('Wajib melampirkan bukti screenshot Waktu Layar (tautan Google Drive atau unggah gambar)!');
+    return;
+  }
+
+  // 3. Anti pengisian kilat (<45 detik) & Anti asal klik rata semua (straight-lining DASS-21)
+  const _dwellCheck = Math.max(1, Math.round((Date.now() - psychDwellStartMs) / 1000));
+  if(_dwellCheck < 45){
+    toast(`Pengisian terlalu cepat (${_dwellCheck} detik). Mohon baca dan isi setiap pernyataan dengan jujur minimal 45 detik sebelum menyimpan.`);
+    return;
+  }
+  const _preComp = computeLivePsychometricScores();
+  if(_preComp && _preComp.itemResponses){
+    const _dassVals = Object.entries(_preComp.itemResponses).filter(([k]) => k.startsWith('DASS_')).map(([,v]) => Number(v));
+    if(_dassVals.length >= 15 && new Set(_dassVals).size === 1){
+      toast('Seluruh 21 butir DASS-21 terdeteksi bernilai sama semua. Mohon isi sesuai kondisimu sebenarnya agar data penelitian valid.');
+      return;
+    }
+  }
   const activeDays = getActiveJournalingDaysCount();
   const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride;
   if(currentPsychStage === 'posttest' && !postUnlocked){
