@@ -9819,7 +9819,7 @@ async function syncDynamicRosterAndAlumniStatusFromSupabase(){
     data.forEach(sr => {
       const code = sr.as_id;
       const name = String(sr.full_name || '').trim();
-      if(!code || !name) return;
+      if(!code || !name || code === 'SYSTEM-MAINTENANCE') return;
       const email = String(sr.bound_email || '').trim().toLowerCase();
       const batchNum = Number(sr.batch_number || 7);
       const status = String(sr.cohort_status || 'active').toLowerCase();
@@ -10497,6 +10497,139 @@ setTimeout(enforceBatch8HardGateUi, 1200);
     renderSiakadView = function(){
       clearTimeout(_skTimer);
       _skTimer = setTimeout(() => { try { _rawSiakad(); } catch(e){} }, 90);
+    };
+  }
+})();
+
+
+// ============================================================================
+// V10.10 MODE MAINTENANCE / PAUSE OTOMATIS DARI PANEL ADMIN (1 KLIK)
+// ============================================================================
+(function initMaintenanceModeWatcher(){
+  async function checkMaintenanceOverlay(){
+    if(document.hidden) return;
+    try {
+      let isPaused = false;
+      if(typeof sb !== 'undefined' && sb){
+        const { data, error } = await sb
+          .from('ama_ambassador_roster')
+          .select('cohort_status')
+          .eq('as_id', 'SYSTEM-MAINTENANCE')
+          .limit(1);
+        if(!error && Array.isArray(data) && data[0] && String(data[0].cohort_status || '').toLowerCase() === 'closed'){
+          isPaused = true;
+        }
+      }
+      let ov = document.getElementById('amSystemMaintenanceOverlay');
+      if(isPaused){
+        if(!ov){
+          ov = document.createElement('div');
+          ov.id = 'amSystemMaintenanceOverlay';
+          ov.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.96);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:24px;font-family:Inter,system-ui,sans-serif;';
+          ov.innerHTML = `
+            <div style="max-width:480px;width:100%;background:#ffffff;border-radius:20px;padding:32px 26px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,0.35);">
+              <div style="display:inline-block;padding:6px 14px;border-radius:99px;background:#fef3c7;color:#92400e;font-size:11.5px;font-weight:800;letter-spacing:0.6px;margin-bottom:14px;">PEMELIHARAAN SISTEM</div>
+              <h2 style="margin:0 0 10px;font-size:21px;color:#0f172a;font-weight:800;line-height:1.3;">AMA-BUDDY Sedang Di-Pause Sementara</h2>
+              <p style="margin:0 0 18px;font-size:13.5px;color:#475569;line-height:1.6;">
+                Tim AwareMind Indonesia sedang melakukan pengecekan dan pembaruan sistem agar aplikasi berjalan lebih stabil. <strong>Seluruh akun, poin, dan progresmu tersimpan aman.</strong>
+              </p>
+              <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;font-size:12.5px;color:#334155;line-height:1.5;margin-bottom:18px;">
+                Silakan tunggu pengumuman resmi di grup AwareMind Ambassador saat sistem dibuka kembali.
+              </div>
+              <button type="button" onclick="location.reload()" style="background:#4f46e5;color:#fff;border:0;border-radius:12px;padding:11px 22px;font-weight:700;font-size:13px;cursor:pointer;">Cek Status Lagi</button>
+            </div>
+          `;
+          document.body.appendChild(ov);
+        }
+        ov.style.display = 'flex';
+      } else if(ov) {
+        ov.style.display = 'none';
+      }
+    } catch(e){}
+  }
+  setTimeout(checkMaintenanceOverlay, 400);
+  setInterval(checkMaintenanceOverlay, 120000);
+})();
+
+
+// ============================================================================
+// V10.11 CLOUD AUTO-RECOVERY DAILY SOULCHECK (ANTI RESET SAAT BROWSER CRASH / GANTI HP)
+// Jika daily_checkins kosong setelah error/logout/ganti perangkat, otomatis pulihkan
+// Streak Hari, Total Diary, dan Konsistensi Jurnal dari log Daily SoulCheck di Supabase!
+// ============================================================================
+(function installCloudSoulCheckRecovery(){
+  const _origGetActiveDays = typeof getActiveJournalingDaysCount === 'function' ? getActiveJournalingDaysCount : null;
+  if(_origGetActiveDays){
+    getActiveJournalingDaysCount = function(){
+      const baseDays = _origGetActiveDays();
+      const cloudDays = Number(window.__recoveredCloudSoulCheckDays || 0);
+      return Math.max(baseDays, cloudDays);
+    };
+  }
+
+  async function restoreMySoulCheckFromSupabaseCloud(){
+    try {
+      if(typeof sb === 'undefined' || !sb) return;
+      const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+      const curEmail = String(profile?.email || '').trim().toLowerCase();
+      if(!curName && !curEmail) return;
+      const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
+      const targetName = matched ? matched.name : curName;
+      if(!targetName) return;
+
+      const { data, error } = await sb
+        .from('ama_superform_submissions')
+        .select('created_at,full_name,reflection_text,difficulty_rating,extra_meta')
+        .ilike('full_name', targetName)
+        .ilike('report_category', '%Daily SoulCheck%')
+        .order('created_at', { ascending: true })
+        .limit(100);
+      if(error || !Array.isArray(data) || !data.length) return;
+
+      const byDate = new Map();
+      data.forEach(r => {
+        const meta = r.extra_meta || {};
+        const dt = String(meta.local_date || r.created_at || '').slice(0, 10);
+        if(!dt) return;
+        byDate.set(dt, {
+          checkinId: 'cloud-sc-' + dt,
+          date: dt,
+          mood: Number(meta.mood || 4),
+          energyPositive: Number(meta.energy || 4),
+          emotionalCalm: Number(meta.calm || 4),
+          socialConnection: Number(meta.social || 4),
+          stressTension: Number(meta.stress || 2),
+          wellbeingScore: Number(meta.wellbeing || 78),
+          tags: String(r.difficulty_rating || '').split(',').map(s => s.trim()).filter(Boolean),
+          diary: String(r.reflection_text || '').trim(),
+          gratitude1: String(meta.gratitude1 || ''),
+          gratitude2: String(meta.gratitude2 || ''),
+          gratitude3: String(meta.gratitude3 || '')
+        });
+      });
+
+      const cloudRows = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+      window.__recoveredCloudSoulCheckDays = cloudRows.length;
+
+      // Jika dashboard lokal saat ini kosong atau lebih sedikit dari cloud, perbarui tampilan KPI Streak & Total Diary!
+      const existingCount = Number(dashboard?.totalCheckins ?? dashboard?.activeDays ?? 0);
+      if(cloudRows.length > existingCount && typeof buildDashboardFromRows === 'function'){
+        const mergedDashboard = buildDashboardFromRows(cloudRows, profile || { displayName: targetName });
+        if(typeof dashboard !== 'undefined'){
+          dashboard = mergedDashboard;
+        }
+        if(typeof renderHome === 'function') renderHome();
+        if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
+      }
+    } catch(e){}
+  }
+
+  setTimeout(restoreMySoulCheckFromSupabaseCloud, 1800);
+  if(typeof loadDashboard === 'function'){
+    const _origLoadDash = loadDashboard;
+    loadDashboard = async function(){
+      await _origLoadDash();
+      await restoreMySoulCheckFromSupabaseCloud();
     };
   }
 })();
