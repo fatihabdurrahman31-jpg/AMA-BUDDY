@@ -4492,7 +4492,24 @@ $('#closeEmbeddedGFormBtn')?.addEventListener('click', () => {
 function updateSuperFormBranch(){
   const cat = $('#sfCategory')?.value || 'zoom';
   $$('.sf-branch').forEach(el => el.classList.add('hidden'));
-  const target = $('#sfBranch-' + cat);
+  const branchMap = {
+    zoom: 'zoom',
+    bonus_sesi: 'zoom',
+    wajib: 'wajib',
+    wajib_video_gs: 'wajib',
+    wajib_b8_final: 'wajib',
+    challenge: 'challenge',
+    bonus_mindful_morning: 'challenge',
+    promosi: 'promosi',
+    referral: 'referral',
+    project: 'project',
+    captain: 'captain',
+    inisiatif: 'inisiatif',
+    bonus_narasi: 'inisiatif',
+    bonus_fast_pr: 'inisiatif'
+  };
+  const resolved = branchMap[cat] || cat;
+  const target = $('#sfBranch-' + resolved) || $('#sfBranch-inisiatif');
   if(target) target.classList.remove('hidden');
 }
 $('#sfCategory')?.addEventListener('change', updateSuperFormBranch);
@@ -5528,6 +5545,7 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
   };
 
   savePsychAssessmentLocal(currentPsychStage, record);
+  if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
 
   // Update Screen Time Pre/Post pada profil SIAKAD lokal bila relevan
   const foundRoster = siakadRoster.find(x => x.name.toLowerCase() === record.full_name.toLowerCase());
@@ -8635,6 +8653,42 @@ $('#authForm')?.addEventListener('submit', e => {
       extraMeta.star_member_note = ($('#sfProjStar')?.value || '').trim();
       extraMeta.free_rider_note = ($('#sfProjFree')?.value || 'Tidak ada').trim();
       pointsAwarded = 40;
+    } else if(catCode === 'wajib_video_gs'){
+      reportCategory = 'Laporan Misi Utama: Video Promosi AwareMind Growth Space (Batch 8)';
+      activityTitle = ($('#sfWajibMission')?.value || 'Video Promosi AwareMind Growth Space').trim();
+      proofLink = ($('#sfWajibLink')?.value || '').trim();
+      reflectionText = ($('#sfWajibNote')?.value || 'Video promosi AwareMind Growth Space').trim();
+      pointsAwarded = 25;
+    } else if(catCode === 'wajib_b8_final'){
+      reportCategory = 'Laporan Misi Utama: Final Journey Post Before vs. After (Batch 8 — 20 Poin)';
+      activityTitle = ($('#sfWajibMission')?.value || 'Final Journey Post Before vs. After (@awaremind.id)').trim();
+      proofLink = ($('#sfWajibLink')?.value || '').trim();
+      reflectionText = ($('#sfWajibNote')?.value || 'Final Journey Post Batch 8').trim();
+      pointsAwarded = 20;
+    } else if(catCode === 'bonus_narasi'){
+      reportCategory = 'Laporan Bonus: Lomba Narasi AwareMind (+25 Poin)';
+      activityTitle = ($('#sfInisTitle')?.value || 'Karya Lomba Narasi AwareMind').trim();
+      proofLink = ($('#sfInisLink')?.value || '').trim();
+      reflectionText = ($('#sfInisMotiv')?.value || 'Partisipasi Lomba Narasi AwareMind').trim();
+      pointsAwarded = 25;
+    } else if(catCode === 'bonus_sesi'){
+      reportCategory = 'Laporan Bonus: Partisipasi Sesi Tambahan / Event Publik (+15 Poin)';
+      activityTitle = ($('#sfZoomSession')?.value || 'Partisipasi Sesi Tambahan / Event Publik').trim();
+      proofLink = ($('#sfZoomProof')?.value || '').trim();
+      reflectionText = ($('#sfZoomInsight')?.value || 'Kehadiran Sesi Tambahan / Event Publik').trim();
+      pointsAwarded = 15;
+    } else if(catCode === 'bonus_mindful_morning'){
+      reportCategory = 'Laporan Bonus: Mindful Morning Challenge — Mini Vlog (+15 Poin)';
+      activityTitle = ($('#sfChalType')?.value || 'Mindful Morning Challenge (A Day in My Mindful Life)').trim();
+      proofLink = ($('#sfChalLink')?.value || '').trim();
+      reflectionText = ($('#sfChalRefl')?.value || 'Mini vlog Mindful Morning Challenge').trim();
+      pointsAwarded = 15;
+    } else if(catCode === 'bonus_fast_pr'){
+      reportCategory = 'Laporan Bonus: Fast-Task PR Media Partner (+10 Poin)';
+      activityTitle = ($('#sfInisTitle')?.value || 'Fast-Task PR Media Partner').trim();
+      proofLink = ($('#sfInisLink')?.value || '').trim();
+      reflectionText = ($('#sfInisMotiv')?.value || 'Penyelesaian Fast-Task PR Media Partner').trim();
+      pointsAwarded = 10;
     } else if(catCode === 'captain'){
       reportCategory = 'Laporan Keaktifan Mingguan Kelompok (Khusus Mind-Captain)';
       const wk = $('#sfCapWeek')?.value || 'Week 1';
@@ -10060,6 +10114,7 @@ async function syncPsychometricStatusWithSupabase(){
         all.pretest = restored;
         localStorage.setItem(getPsychStorageKey(), JSON.stringify(all));
         if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
+        if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
       }
     }
   } catch(e){}
@@ -10168,16 +10223,7 @@ function applyBatch8TrackerOptionsIfNeeded(){
       <option value="inisiatif">10. [BONUS] Postingan Inisiatif Ekstra #NoMoreBrainRot (+10 Poin / konten)</option>
       <option value="bonus_fast_pr">11. [BONUS] Fast-Task PR Media Partner (+10 Poin / tugas)</option>
     `;
-    sel.addEventListener('change', () => {
-      const v = sel.value;
-      document.querySelectorAll('.sf-branch').forEach(el => el.classList.add('hidden'));
-      if(v === 'zoom' || v === 'bonus_sesi') document.getElementById('sfBranch-zoom')?.classList.remove('hidden');
-      else if(v === 'project') document.getElementById('sfBranch-project')?.classList.remove('hidden');
-      else if(v === 'referral') document.getElementById('sfBranch-referral')?.classList.remove('hidden');
-      else if(v === 'wajib_b8_final' || v === 'wajib_video_gs') document.getElementById('sfBranch-wajib')?.classList.remove('hidden');
-      else if(v === 'bonus_mindful_morning') document.getElementById('sfBranch-challenge')?.classList.remove('hidden');
-      else document.getElementById('sfBranch-inisiatif')?.classList.remove('hidden');
-    });
+    if(typeof updateSuperFormBranch === 'function') updateSuperFormBranch();
   } catch(e){}
 }
 setInterval(() => { if(!document.hidden) applyBatch8TrackerOptionsIfNeeded(); }, 15000);
@@ -10565,9 +10611,9 @@ setTimeout(enforceBatch8HardGateUi, 1200);
 
 
 // ============================================================================
-// V10.11 CLOUD AUTO-RECOVERY DAILY SOULCHECK (ANTI RESET SAAT BROWSER CRASH / GANTI HP)
-// Jika daily_checkins kosong setelah error/logout/ganti perangkat, otomatis pulihkan
-// Streak Hari, Total Diary, dan Konsistensi Jurnal dari log Daily SoulCheck di Supabase!
+// V10.11 CLOUD AUTO-RECOVERY DAILY SOULCHECK V2 (ANTI RESET 100% — MERGE DUAL TABLE + RENDER DASHBOARD)
+// Otomatis memulihkan Streak Hari, Total Diary, Progress Jurnal, & History dari Supabase
+// (daily_checkins + ama_superform_submissions) tepat saat login / refresh / ganti HP!
 // ============================================================================
 (function installCloudSoulCheckRecovery(){
   const _origGetActiveDays = typeof getActiveJournalingDaysCount === 'function' ? getActiveJournalingDaysCount : null;
@@ -10579,73 +10625,150 @@ setTimeout(enforceBatch8HardGateUi, 1200);
     };
   }
 
-  async function restoreMySoulCheckFromSupabaseCloud(){
+  let _isRestoringSc = false;
+  window.restoreMySoulCheckFromSupabaseCloud = async function restoreMySoulCheckFromSupabaseCloud(){
+    if(_isRestoringSc) return;
     try {
       if(typeof sb === 'undefined' || !sb) return;
+      if(!profile && !document.body.classList.contains('app-authenticated')) return;
       const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
       const curEmail = String(profile?.email || '').trim().toLowerCase();
       if(!curName && !curEmail) return;
+
+      _isRestoringSc = true;
       const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
       const targetName = matched ? matched.name : curName;
-      if(!targetName) return;
-
-      const { data, error } = await sb
-        .from('ama_superform_submissions')
-        .select('created_at,full_name,reflection_text,difficulty_rating,extra_meta')
-        .ilike('full_name', targetName)
-        .ilike('report_category', '%Daily SoulCheck%')
-        .order('created_at', { ascending: true })
-        .limit(100);
-      if(error || !Array.isArray(data) || !data.length) return;
+      const targetCode = matched ? matched.code : String(profile?.participantCode || '');
+      const detUuid = (targetCode && typeof getDeterministicBaUuid === 'function') ? getDeterministicBaUuid(targetCode) : null;
+      const uuids = [...new Set([profile?.userId, detUuid].filter(u => u && /^[0-9a-f-]{36}$/i.test(String(u))))];
 
       const byDate = new Map();
-      data.forEach(r => {
-        const meta = r.extra_meta || {};
-        const dt = String(meta.local_date || r.created_at || '').slice(0, 10);
-        if(!dt) return;
-        byDate.set(dt, {
-          checkinId: 'cloud-sc-' + dt,
-          date: dt,
-          mood: Number(meta.mood || 4),
-          energyPositive: Number(meta.energy || 4),
-          emotionalCalm: Number(meta.calm || 4),
-          socialConnection: Number(meta.social || 4),
-          stressTension: Number(meta.stress || 2),
-          wellbeingScore: Number(meta.wellbeing || 78),
-          tags: String(r.difficulty_rating || '').split(',').map(s => s.trim()).filter(Boolean),
-          diary: String(r.reflection_text || '').trim(),
-          gratitude1: String(meta.gratitude1 || ''),
-          gratitude2: String(meta.gratitude2 || ''),
-          gratitude3: String(meta.gratitude3 || '')
+
+      // 0. Masukkan dulu data lokal yang ada (non-simulasi) agar tidak pernah berkurang
+      if(Array.isArray(window.__demoRows)){
+        window.__demoRows.forEach(r => {
+          if(r && r.date && !String(r.checkinId || '').startsWith('sim-row-')){
+            byDate.set(String(r.date).slice(0, 10), r);
+          }
         });
-      });
-
-      const cloudRows = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
-      window.__recoveredCloudSoulCheckDays = cloudRows.length;
-
-      // Jika dashboard lokal saat ini kosong atau lebih sedikit dari cloud, perbarui tampilan KPI Streak & Total Diary!
-      const existingCount = Number(dashboard?.totalCheckins ?? dashboard?.activeDays ?? 0);
-      if(cloudRows.length > existingCount && typeof buildDashboardFromRows === 'function'){
-        const mergedDashboard = buildDashboardFromRows(cloudRows, profile || { displayName: targetName });
-        if(typeof dashboard !== 'undefined'){
-          dashboard = mergedDashboard;
-        }
-        if(typeof renderHome === 'function') renderHome();
-        if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
       }
-    } catch(e){}
-  }
 
-  setTimeout(restoreMySoulCheckFromSupabaseCloud, 1800);
+      // 1. Tarik dari tabel `daily_checkins` (berdasarkan UUID akun maupun deterministic UUID)
+      if(uuids.length){
+        try {
+          const { data: dcRows } = await sb
+            .from('daily_checkins')
+            .select('id,checkin_date,mood,energy_positive,emotional_calm,social_connection,stress_tension,wellbeing_score,tags,diary,gratitude_1,gratitude_2,gratitude_3,created_at')
+            .in('user_id', uuids)
+            .order('checkin_date', { ascending: true })
+            .limit(100);
+          if(Array.isArray(dcRows)){
+            dcRows.forEach(r => {
+              const dt = String(r.checkin_date || r.created_at || '').slice(0, 10);
+              if(!dt) return;
+              byDate.set(dt, {
+                checkinId: 'sb-dc-' + (r.id || dt),
+                date: dt,
+                timestamp: r.created_at || (dt + 'T12:00:00Z'),
+                mood: r.mood || 'Baik',
+                energyPositive: Number(r.energy_positive || 6),
+                emotionalCalm: Number(r.emotional_calm || 6),
+                socialConnection: Number(r.social_connection || 6),
+                stressTension: Number(r.stress_tension || 4),
+                wellbeingScore: Number(r.wellbeing_score || 75),
+                tags: Array.isArray(r.tags) ? r.tags : [],
+                diary: String(r.diary || ''),
+                gratitude1: String(r.gratitude_1 || ''),
+                gratitude2: String(r.gratitude_2 || ''),
+                gratitude3: String(r.gratitude_3 || '')
+              });
+            });
+          }
+        } catch(e){}
+      }
+
+      // 2. Tarik juga dari `ama_superform_submissions` (log Daily SoulCheck berdasarkan nama resmi)
+      if(targetName){
+        try {
+          const { data: sfRows } = await sb
+            .from('ama_superform_submissions')
+            .select('id,created_at,full_name,reflection_text,difficulty_rating,extra_meta')
+            .ilike('full_name', targetName)
+            .ilike('report_category', '%Daily SoulCheck%')
+            .order('created_at', { ascending: true })
+            .limit(100);
+          if(Array.isArray(sfRows)){
+            sfRows.forEach(r => {
+              const meta = r.extra_meta || {};
+              const dt = String(meta.local_date || r.created_at || '').slice(0, 10);
+              if(!dt || byDate.has(dt)) return;
+              byDate.set(dt, {
+                checkinId: 'sb-sc-' + (r.id || dt),
+                date: dt,
+                timestamp: r.created_at || (dt + 'T12:00:00Z'),
+                mood: meta.mood || 'Baik',
+                energyPositive: Number(meta.energy_positive || meta.energy || 6),
+                emotionalCalm: Number(meta.emotional_calm || meta.calm || 6),
+                socialConnection: Number(meta.social_connection || meta.social || 6),
+                stressTension: Number(meta.stress_tension || meta.stress || 4),
+                wellbeingScore: Number(meta.wellbeing_score || meta.wellbeing || 78),
+                tags: String(r.difficulty_rating || '').split(',').map(s => s.trim()).filter(Boolean),
+                diary: String(r.reflection_text || '').trim(),
+                gratitude1: String(meta.gratitude1 || ''),
+                gratitude2: String(meta.gratitude2 || ''),
+                gratitude3: String(meta.gratitude3 || '')
+              });
+            });
+          }
+        } catch(e){}
+      }
+
+      const mergedRows = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+      window.__recoveredCloudSoulCheckDays = mergedRows.length;
+
+      if(mergedRows.length > 0){
+        if(Array.isArray(window.__demoRows) || window.__isDemoMode){
+          window.__demoRows = mergedRows;
+        }
+        if(typeof analyticsHistory !== 'undefined'){
+          analyticsHistory = mergedRows.slice();
+        }
+        if(curEmail && typeof saveLocalRegisteredAccount === 'function' && profile){
+          saveLocalRegisteredAccount(curEmail, { ...profile, checkins: mergedRows });
+        }
+        if(typeof buildDashboardFromRows === 'function'){
+          const rebuilt = buildDashboardFromRows(mergedRows, profile || { displayName: targetName });
+          if(typeof dashboard !== 'undefined'){
+            dashboard = rebuilt;
+          }
+        }
+        // Panggil fungsi render UI yang sebenarnya: renderDashboard()!
+        if(typeof renderDashboard === 'function') renderDashboard();
+        if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
+        if(typeof renderSiakadView === 'function') renderSiakadView();
+      }
+    } catch(e){} finally {
+      _isRestoringSc = false;
+    }
+  };
+
+  // Hook showAppScreen & loadDashboard agar langsung pulih seketika setiap kali Duta selesai login / refresh!
+  if(typeof showAppScreen === 'function'){
+    const _origShowApp = showAppScreen;
+    showAppScreen = function(){
+      _origShowApp();
+      setTimeout(() => window.restoreMySoulCheckFromSupabaseCloud(), 350);
+    };
+  }
   if(typeof loadDashboard === 'function'){
     const _origLoadDash = loadDashboard;
     loadDashboard = async function(){
       await _origLoadDash();
-      await restoreMySoulCheckFromSupabaseCloud();
+      await window.restoreMySoulCheckFromSupabaseCloud();
     };
   }
+  setTimeout(() => window.restoreMySoulCheckFromSupabaseCloud(), 1600);
 })();
-
 
 // ============================================================================
 // V10.12 BUKA PENUH POST-TEST KHUSUS BATCH 7 (WAJIB LINK GOOGLE DRIVE SS)
