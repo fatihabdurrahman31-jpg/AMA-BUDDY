@@ -5042,6 +5042,18 @@ function getPsychStorageKey(){
   return 'amabuddy_psych_v7_' + uid;
 }
 
+function isBatch7PostTestOpenOverride(){
+  try {
+    const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+    const curEmail = String(profile?.email || '').trim().toLowerCase();
+    if(!curName && !curEmail) return false;
+    const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
+    if(!matched) return false;
+    const bNum = typeof getStudentBatchNumber === 'function' ? getStudentBatchNumber(matched) : Number(matched.batch_number || (String(matched.code || '').startsWith('AMA8') ? 8 : 7));
+    return bNum === 7;
+  } catch(e){ return false; }
+}
+
 function getSavedPsychAssessments(){
   try {
     const key = getPsychStorageKey();
@@ -5066,7 +5078,7 @@ function getSavedPsychAssessments(){
     // Hanya izinkan midtest jika >= 5 hari nyata, dan posttest jika >= 10 hari nyata
     const realDays = (typeof getActiveJournalingDaysCount === 'function') ? getActiveJournalingDaysCount() : 0;
     if(realDays < 5) delete parsed.midtest;
-    if(realDays < 10) delete parsed.posttest;
+    if(realDays < 10 && !isBatch7PostTestOpenOverride()) delete parsed.posttest;
     return parsed;
   } catch(e){
     return {};
@@ -5328,7 +5340,7 @@ function renderPsychometricModule(){
   if($('#psychJournalingProgress')){
     $('#psychJournalingProgress').textContent = `${activeDays} / 10 Hari`;
   }
-  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride;
+  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
   if($('#psychStatusPost')){
     if(hasPost){
       $('#psychStatusPost').textContent = `SELESAI (SUS:${saved.posttest.score_sus})`;
@@ -5458,7 +5470,7 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
   const _proofUrlRaw = String($('#psychStProofUrl')?.value || '').trim();
   const _isHttpLink = /^https?:\/\/.+/i.test(_proofUrlRaw);
   const _hasUploadedImg = !!(typeof _psychUploadedScreenshotDataUrl === 'string' && _psychUploadedScreenshotDataUrl.startsWith('data:image'));
-  if(_isBatch8 && !_isHttpLink){
+  if((_isBatch8 || currentPsychStage === 'posttest') && !_isHttpLink){
     const box = $('#psychStProofBox');
     if(box){ box.style.borderColor = '#e11d48'; box.scrollIntoView({behavior: 'smooth', block: 'center'}); }
     toast('WAJIB menempel Link Google Drive bukti Screenshot Waktu Layar (https://drive.google.com/...) sebelum menyimpan!');
@@ -5486,7 +5498,7 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
     }
   }
   const activeDays = getActiveJournalingDaysCount();
-  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride;
+  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
   if(currentPsychStage === 'posttest' && !postUnlocked){
     toast('Selesaikan minimal 10 hari jurnal Daily SoulCheck sebelum mengisi Post-Test.');
     return;
@@ -6412,7 +6424,7 @@ renderPsychometricModule = function(){
   const hasPost = !!saved.posttest;
 
   const midUnlocked = (activeDays >= 5) || psychForceUnlockOverride;
-  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride;
+  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
 
   if($('#psychStatusPre')){
     $('#psychStatusPre').textContent = hasPre ? 'TERSIMPAN' : 'TERBUKA (MULAI DI SINI)';
@@ -8770,7 +8782,7 @@ getSavedPsychAssessments = function(){
   }
   const realDays = (typeof getActiveJournalingDaysCount === 'function') ? getActiveJournalingDaysCount() : 0;
   if(realDays < 5) delete merged.midtest;
-  if(realDays < 10) delete merged.posttest;
+  if(realDays < 10 && !isBatch7PostTestOpenOverride()) delete merged.posttest;
   return merged;
 };
 
@@ -9231,7 +9243,7 @@ async function flushLocalPsychometricDirectlyToTable(){
       const realDays = (typeof getActiveJournalingDaysCount === 'function') ? getActiveJournalingDaysCount() : 0;
       const stType = r.assessment_type || 'pretest';
       if(stType === 'midtest' && realDays < 5) continue;
-      if(stType === 'posttest' && realDays < 10) continue;
+      if(stType === 'posttest' && realDays < 10 && !isBatch7PostTestOpenOverride()) continue;
       const cleanAsId = matched.code;
       const cleanName = matched.name;
       const cleanTeam = matched.team;
@@ -9298,7 +9310,7 @@ try {
       const realDays = getActiveJournalingDaysCount();
       let modified = false;
       if(realDays < 5 && obj.midtest){ delete obj.midtest; modified = true; }
-      if(realDays < 10 && obj.posttest){ delete obj.posttest; modified = true; }
+      if(realDays < 10 && !isBatch7PostTestOpenOverride() && obj.posttest){ delete obj.posttest; modified = true; }
       if(modified) localStorage.setItem(k, JSON.stringify(obj));
     }
   }
@@ -9312,7 +9324,7 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
     toast(`Babak 2 (Jeda Tengah) terkunci! Wajib mengisi Daily SoulCheck minimal 5 hari berbeda (progresmu: ${realDays}/5 hari).`);
     return false;
   }
-  if(currentPsychStage === 'posttest' && realDays < 10 && !psychForceUnlockOverride){
+  if(currentPsychStage === 'posttest' && realDays < 10 && !psychForceUnlockOverride && !isBatch7PostTestOpenOverride()){
     ev.stopImmediatePropagation();
     ev.preventDefault();
     toast(`Babak 3 (Refleksi Transformasi) terkunci! Wajib mengisi Daily SoulCheck minimal 10 hari berbeda (progresmu: ${realDays}/10 hari).`);
@@ -10632,6 +10644,41 @@ setTimeout(enforceBatch8HardGateUi, 1200);
       await restoreMySoulCheckFromSupabaseCloud();
     };
   }
+})();
+
+
+// ============================================================================
+// V10.12 BUKA PENUH POST-TEST KHUSUS BATCH 7 (WAJIB LINK GOOGLE DRIVE SS)
+// ============================================================================
+(function initBatch7PostTestOpenBanner(){
+  function refreshB7PostBanner(){
+    try {
+      if(!document.body.classList.contains('app-authenticated')) return;
+      if(!isBatch7PostTestOpenOverride()) return;
+      const saved = typeof getSavedPsychAssessments === 'function' ? getSavedPsychAssessments() : {};
+      const hasPost = !!saved.posttest;
+      let b7Banner = document.getElementById('b7PostTestOpenBanner');
+      if(!hasPost){
+        const psychView = document.getElementById('page-assessment');
+        if(psychView && !b7Banner){
+          b7Banner = document.createElement('div');
+          b7Banner.id = 'b7PostTestOpenBanner';
+          b7Banner.style.cssText = 'background:#eef2ff;border:1.5px solid #6366f1;color:#1e1b4b;padding:12px 16px;border-radius:12px;margin:0 0 12px;font-size:12.5px;line-height:1.5;';
+          b7Banner.innerHTML = '<strong>Post-Test Batch 7 Sudah Dibuka Penuh (Tanpa Syarat 10 Hari Jurnal):</strong> Silakan langsung pilih <strong>Babak 3 (Post-Test)</strong> dan <strong>WAJIB tempel Link Google Drive</strong> bukti Screenshot Waktu Layar (pastikan akses Drive dibuka <em>Siapa saja yang memiliki link</em>).';
+          psychView.prepend(b7Banner);
+        }
+        // Jika sudah isi Pre-Test dan belum klik tahap lain, arahkan default ke Babak 3 (Post-Test)
+        if(saved.pretest && !window.__b7AutoSwitchedToPost && typeof switchPsychStage === 'function'){
+          window.__b7AutoSwitchedToPost = true;
+          switchPsychStage('posttest');
+        }
+      } else if(b7Banner){
+        b7Banner.remove();
+      }
+    } catch(e){}
+  }
+  setTimeout(refreshB7PostBanner, 1500);
+  setInterval(() => { if(!document.hidden) refreshB7PostBanner(); }, 15000);
 })();
 
 </script>
