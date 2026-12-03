@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">a
+<html lang="id">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -4415,9 +4415,12 @@ async function syncSuperFormFromSupabase(){
   if(!window.__isJudgeDemoOnly && window.supabase && typeof sb !== 'undefined'){
     try {
       const {data, error} = await sb.from('ama_superform_submissions')
-        .select('*')
+        .select('id,sheet_row_id,created_at,submitted_at_raw,team_name,full_name,position_role,report_category,activity_title,proof_link,reflection_text,difficulty_rating,satisfaction_score,points_awarded,extra_meta')
+        .not('report_category', 'ilike', '%Daily SoulCheck%')
+        .not('report_category', 'ilike', '%Registrasi%')
+        .not('report_category', 'ilike', '%Asesmen Kapsul%')
         .order('created_at', {ascending: false})
-        .limit(2000);
+        .limit(400);
       if(!error && Array.isArray(data) && data.length > 0){
         const sbMapped = data.filter(r => {
           const meta = r.extra_meta || {};
@@ -4759,6 +4762,34 @@ $('#submitSuperFormBtn')?.addEventListener('click', async () => {
     is_mine: true
   };
 
+  // V10.14: Kunci anti-dobel klik & kunci deterministik client_submission_key
+  if(window.__sfSubmittingInFlight){
+    toast('Laporan sedang dikirim ke server, mohon tunggu sebentar...');
+    return;
+  }
+  window.__sfSubmittingInFlight = true;
+  const _sfBtn = $('#submitSuperFormBtn');
+  const _origBtnText = _sfBtn ? _sfBtn.textContent : 'Kirim Laporan Aktivitas';
+  if(_sfBtn){ _sfBtn.disabled = true; _sfBtn.textContent = 'Menyimpan ke Server...'; }
+
+  const _cleanProofNorm = String(proofLink || '').trim().toLowerCase().split('?')[0].replace(/\/+$/, '');
+  const _subKeyBase = [
+    String(profile?.participantCode || fullName).trim().toLowerCase(),
+    String(reportCategory || '').trim().toLowerCase(),
+    _cleanProofNorm || (String(activityTitle || '').trim().toLowerCase() + '|' + nowStr)
+  ].join('::').slice(0, 220);
+  extraMeta.client_submission_key = _subKeyBase;
+  newRecord.client_submission_key = _subKeyBase;
+
+  const _syncFlagKey = 'amabuddy_flushed_v87_sf_' + (newRecord.row_id || (newRecord.full_name + '_' + newRecord.activity_title));
+  const _dedupeFlagKey = 'amabuddy_sf_dedupe_v1014_' + _subKeyBase;
+  if(localStorage.getItem(_dedupeFlagKey) && _cleanProofNorm){
+    window.__sfSubmittingInFlight = false;
+    if(_sfBtn){ _sfBtn.disabled = false; _sfBtn.textContent = _origBtnText; }
+    toast('Laporan dengan tautan bukti yang sama sudah tercatat sebelumnya.');
+    return;
+  }
+
   superformRecords.unshift(newRecord);
   try {
     const raw = localStorage.getItem('amabuddy_superform_custom_v7');
@@ -4767,8 +4798,11 @@ $('#submitSuperFormBtn')?.addEventListener('click', async () => {
     localStorage.setItem('amabuddy_superform_custom_v7', JSON.stringify(arr.slice(0, 100)));
   } catch(e){}
 
-  // 1. Simpan ke Supabase (Tabel ama_superform_submissions) — aman untuk semua akun termasuk akun demo!
-  if(window.supabase){
+  // 1. Simpan ke Supabase dengan Web Locks (jika tersedia) & verifikasi status simpan nyata
+  let _sbSavedOk = false;
+  let _sbErrMsg = '';
+  const _doSupabaseInsert = async () => {
+    if(!window.supabase || typeof sb === 'undefined') return;
     try {
       const refCodeVal = (typeof populateBatch7AutocompleteAndReferral === 'function' ? populateBatch7AutocompleteAndReferral().refCode : '');
       extraMeta.referral_code = refCodeVal;
@@ -4789,12 +4823,34 @@ $('#submitSuperFormBtn')?.addEventListener('click', async () => {
         points_awarded: pointsAwarded,
         extra_meta: extraMeta
       });
+      if(!sfErr || sfErr.code === '23505'){
+        _sbSavedOk = true;
+        try {
+          localStorage.setItem(_syncFlagKey, '1');
+          localStorage.setItem(_dedupeFlagKey, '1');
+        } catch(e){}
+      } else {
+        _sbErrMsg = sfErr.message || 'Gagal simpan ke tabel SuperForm';
+      }
       triggerAppsScriptGetSync();
-      if(sfErr) toast('Info Supabase: ' + (sfErr.message || 'Gagal simpan ke tabel SuperForm'));
-    } catch(e){ console.warn('SF Supabase error:', e); }
+    } catch(e){
+      _sbErrMsg = e?.message || 'Koneksi terputus';
+      console.warn('SF Supabase error:', e);
+    }
+  };
+
+  try {
+    if(navigator.locks && typeof navigator.locks.request === 'function'){
+      await navigator.locks.request('amabuddy_sf_submit_lock', _doSupabaseInsert);
+    } else {
+      await _doSupabaseInsert();
+    }
+  } finally {
+    window.__sfSubmittingInFlight = false;
+    if(_sfBtn){ _sfBtn.disabled = false; _sfBtn.textContent = _origBtnText; }
   }
 
-  // 2. Kirim baris 45 kolom ke Google Spreadsheet [AMA BATCH 7] SUPER FORM (ID: 1ZWV6AAJs0DyXqAYBoOZbuXK96PrilKT6JXD7loa4Vu4)
+  // 2. Kirim baris 45 kolom ke Google Spreadsheet [AMA BATCH 7] SUPER FORM
   try {
     if(API_URL && API_URL.startsWith('http')){
       const sheetRow45 = build45ColumnSpreadsheetRow(newRecord);
@@ -4815,12 +4871,19 @@ $('#submitSuperFormBtn')?.addEventListener('click', async () => {
 
   const notice = $('#sfSuccessNotice');
   if(notice){
+    notice.textContent = _sbSavedOk
+      ? 'Laporan aktivitasmu berhasil tersimpan di server! Poin keaktifan, peringkat, dan nilai KHS-mu sudah diperbarui.'
+      : 'Laporan tersimpan sementara di perangkatmu (menunggu sinkronisasi server karena jaringan terganggu).';
     notice.classList.remove('hidden');
-    setTimeout(() => notice.classList.add('hidden'), 4500);
+    setTimeout(() => notice.classList.add('hidden'), 5000);
   }
   renderSuperFormTracker();
   renderSiakadView();
-  toast(`Laporan tersimpan (+${pointsAwarded} Poin Token & KHS diperbarui).`);
+  if(_sbSavedOk){
+    toast(`Laporan tersimpan di server (+${pointsAwarded} Poin Token & KHS diperbarui).`);
+  } else {
+    toast(`Tersimpan lokal (menunggu sinkronisasi server): ${_sbErrMsg || 'periksa koneksi internet'}`);
+  }
 });
 
 // Ekspor CSV yang 100% cocok dengan struktur 45 kolom Google Spreadsheet SuperForm Batch 7
@@ -5076,26 +5139,34 @@ function getSavedPsychAssessments(){
     const key = getPsychStorageKey();
     const raw = localStorage.getItem(key);
     let parsed = raw ? JSON.parse(raw) : {};
-    // Pulihkan dari kunci localStorage lama jika userId berubah setelah penguncian email V9.0
+    // V10.14: Pulihkan dari kunci localStorage lama HANYA jika pemiliknya cocok dengan Duta aktif (anti tertukar antar-Duta)
     if(!parsed.pretest){
+      const curNameNorm = String(profile?.displayName || $('#sfFullName')?.value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const curEmailNorm = String(profile?.email || '').trim().toLowerCase();
+      const curCodeNorm = String(profile?.participantCode || '').trim().toLowerCase();
       for(let i = 0; i < localStorage.length; i++){
         const k = localStorage.key(i);
         if(k && k.startsWith('amabuddy_psych_v7_') && k !== key){
           try {
             const oldObj = JSON.parse(localStorage.getItem(k) || '{}');
             if(oldObj && oldObj.pretest){
-              parsed.pretest = oldObj.pretest;
-              localStorage.setItem(key, JSON.stringify(parsed));
-              break;
+              const oName = String(oldObj.pretest.full_name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+              const oEmail = String(oldObj.pretest.email || '').trim().toLowerCase();
+              const oCode = String(oldObj.pretest.as_id || '').trim().toLowerCase();
+              const ownerMatches = (curCodeNorm && oCode && curCodeNorm === oCode)
+                || (curEmailNorm && oEmail && curEmailNorm === oEmail)
+                || (curNameNorm && oName && curNameNorm === oName);
+              if(ownerMatches){
+                parsed.pretest = oldObj.pretest;
+                localStorage.setItem(key, JSON.stringify(parsed));
+                break;
+              }
             }
           } catch(err){}
         }
       }
     }
-    // Hanya izinkan midtest jika >= 5 hari nyata, dan posttest jika >= 10 hari nyata
-    const realDays = (typeof getActiveJournalingDaysCount === 'function') ? getActiveJournalingDaysCount() : 0;
-    if(realDays < 5) delete parsed.midtest;
-    if(realDays < 10 && !isBatch7PostTestOpenOverride()) delete parsed.posttest;
+    // V10.14: Jangan hapus midtest/posttest yang sudah tersimpan/di-restore di HP baru hanya karena realDays lokal rendah
     return parsed;
   } catch(e){
     return {};
@@ -5483,20 +5554,26 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
     }
   }
 
-  // 2. WAJIB Link Google Drive valid (https://...) untuk Batch 8 (dan wajib bukti untuk semua batch)
+  // 2. V10.14: WAJIB Link Google Drive HTTPS valid (https://drive.google.com/...) untuk Batch 8 & Post-Test
   const _proofUrlRaw = String($('#psychStProofUrl')?.value || '').trim();
-  const _isHttpLink = /^https?:\/\/.+/i.test(_proofUrlRaw);
+  const _isValidGdriveHttps = (() => {
+    try {
+      const u = new URL(_proofUrlRaw);
+      const host = u.hostname.toLowerCase();
+      return u.protocol === 'https:' && (host === 'drive.google.com' || host === 'docs.google.com') && u.pathname.length > 1;
+    } catch(e){ return false; }
+  })();
   const _hasUploadedImg = !!(typeof _psychUploadedScreenshotDataUrl === 'string' && _psychUploadedScreenshotDataUrl.startsWith('data:image'));
-  if((_isBatch8 || currentPsychStage === 'posttest') && !_isHttpLink){
+  if((_isBatch8 || currentPsychStage === 'posttest') && !_isValidGdriveHttps){
     const box = $('#psychStProofBox');
     if(box){ box.style.borderColor = '#e11d48'; box.scrollIntoView({behavior: 'smooth', block: 'center'}); }
-    toast('WAJIB menempel Link Google Drive bukti Screenshot Waktu Layar (https://drive.google.com/...) sebelum menyimpan!');
+    toast('WAJIB menempel Link Google Drive HTTPS yang valid (diawali https://drive.google.com/...) sebelum menyimpan!');
     return;
   }
-  if(!_isBatch8 && !_isHttpLink && !_hasUploadedImg){
+  if(!_isBatch8 && !_isValidGdriveHttps && !_hasUploadedImg){
     const box = $('#psychStProofBox');
     if(box){ box.style.borderColor = '#e11d48'; box.scrollIntoView({behavior: 'smooth', block: 'center'}); }
-    toast('Wajib melampirkan bukti screenshot Waktu Layar (tautan Google Drive atau unggah gambar)!');
+    toast('Wajib melampirkan bukti screenshot Waktu Layar (tautan https://drive.google.com/... atau unggah gambar)!');
     return;
   }
 
@@ -5515,7 +5592,7 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
     }
   }
   const activeDays = getActiveJournalingDaysCount();
-  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
+  const postUnlocked = _isBatch8 || (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
   if(currentPsychStage === 'posttest' && !postUnlocked){
     toast('Selesaikan minimal 10 hari jurnal Daily SoulCheck sebelum mengisi Post-Test.');
     return;
@@ -7523,8 +7600,21 @@ async function autoFlushAllLocalStorageToBackend(){
       for(const sf of customSf){
         const syncFlag = 'amabuddy_flushed_v87_sf_' + (sf.row_id || (sf.full_name + '_' + sf.activity_title));
         if(localStorage.getItem(syncFlag)) continue;
-        const meta = sf.extra_meta || {};
+        const meta = Object.assign({}, sf.extra_meta || {});
         meta.referral_code = resolveOfficialReferralCode(sf.full_name || '', sf.team_name || '');
+        if(!meta.client_submission_key){
+          const _pClean = String(sf.proof_link || '').trim().toLowerCase().split('?')[0].replace(/\/+$/, '');
+          meta.client_submission_key = sf.client_submission_key || [
+            String(meta.as_id || sf.full_name || '').trim().toLowerCase(),
+            String(sf.report_category || '').trim().toLowerCase(),
+            _pClean || (String(sf.activity_title || '').trim().toLowerCase() + '|' + String(sf.submitted_at || sf.row_id || ''))
+          ].join('::').slice(0, 220);
+        }
+        const _dedupeKey = 'amabuddy_sf_dedupe_v1014_' + meta.client_submission_key;
+        if(localStorage.getItem(_dedupeKey)){
+          localStorage.setItem(syncFlag, '1');
+          continue;
+        }
         const {error} = await sb.from('ama_superform_submissions').insert({
           user_id: null,
           submitted_at_raw: sf.submitted_at || new Date().toLocaleString('id-ID'),
@@ -7541,8 +7631,9 @@ async function autoFlushAllLocalStorageToBackend(){
           points_awarded: Number(sf.points_awarded || 15),
           extra_meta: meta
         });
-        if(!error){
+        if(!error || error.code === '23505'){
           localStorage.setItem(syncFlag, '1');
+          localStorage.setItem(_dedupeKey, '1');
           flushedCount++;
         }
       }
@@ -8846,20 +8937,21 @@ getSavedPsychAssessments = function(){
   if(myAsId && window.__cloudPsychByBaKey[myAsId]){
     Object.assign(merged, window.__cloudPsychByBaKey[myAsId]);
   }
-  const realDays = (typeof getActiveJournalingDaysCount === 'function') ? getActiveJournalingDaysCount() : 0;
-  if(realDays < 5) delete merged.midtest;
-  if(realDays < 10 && !isBatch7PostTestOpenOverride()) delete merged.posttest;
+  // V10.14: Pertahankan midtest & posttest hasil restore cloud di perangkat baru
   return merged;
 };
 
 async function pullOvernightDataFromSupabaseAndBridgeToSheet(forcePushAllToSheet=false){
   if(!window.supabase || !sb || typeof sb.from !== 'function') return;
   try {
+    const _curProf = (typeof getCurrentStudentProfileForSiakad === 'function') ? getCurrentStudentProfileForSiakad() : null;
+    if(!_curProf || !_curProf.code) return;
     const {data: psychRows, error: pErr} = await sb
       .from('psychometric_assessments')
-      .select('*')
+      .select('id,created_at,as_id,full_name,team_name,referral_code,assessment_type,score_maps15,score_bsmas,score_dass_depression,score_dass_anxiety,score_dass_stress,score_dass_total,screentime_hours,screentime_minutes,screentime_total_minutes,screentime_proof_url,score_sus,dwell_time_seconds')
+      .eq('as_id', _curProf.code)
       .order('created_at', {ascending: true})
-      .limit(500);
+      .limit(5);
 
     const allOvernightPsych = [];
     if(!pErr && Array.isArray(psychRows)){
@@ -9274,7 +9366,7 @@ async function pushOfficial72ReferralCodesToSupabase(){
     await sb.from('profiles').upsert(profilesPayload, { onConflict: 'participant_code' });
   } catch(e){}
 }
-setTimeout(pushOfficial72ReferralCodesToSupabase, 600);
+// V10.13: Dinonaktifkan dari auto-run client agar tidak memboroskan 144 write/page-load dan tidak menimpa status Alumni Batch 7.
 
 
 
@@ -9306,10 +9398,7 @@ async function flushLocalPsychometricDirectlyToTable(){
         : matchOfficialBatch7Ambassador(r.full_name || '', activeEmail);
 
       if(!matched) continue;
-      const realDays = (typeof getActiveJournalingDaysCount === 'function') ? getActiveJournalingDaysCount() : 0;
       const stType = r.assessment_type || 'pretest';
-      if(stType === 'midtest' && realDays < 5) continue;
-      if(stType === 'posttest' && realDays < 10 && !isBatch7PostTestOpenOverride()) continue;
       const cleanAsId = matched.code;
       const cleanName = matched.name;
       const cleanTeam = matched.team;
@@ -9318,7 +9407,7 @@ async function flushLocalPsychometricDirectlyToTable(){
       const flushFlag = 'amabuddy_psych_table_v96_' + cleanAsId + '_' + stType;
       if(localStorage.getItem(flushFlag)) continue;
 
-      const {error} = await sb.from('psychometric_assessments').insert({
+      const _res = await sb.from('psychometric_assessments').upsert({
         user_id: null,
         as_id: cleanAsId,
         full_name: cleanName,
@@ -9338,8 +9427,8 @@ async function flushLocalPsychometricDirectlyToTable(){
         screentime_proof_url: r.screentime_proof_url || null,
         score_sus: r.score_sus != null ? Number(r.score_sus) : null,
         dwell_time_seconds: Number(r.dwell_time_seconds || 60)
-      });
-      if(!error) localStorage.setItem(flushFlag, '1');
+      }, { onConflict: 'as_id,assessment_type' });
+      if(_res && !_res.error && _res.status >= 200 && _res.status < 300) localStorage.setItem(flushFlag, '1');
     }
   } catch(e){}
 }
@@ -9368,21 +9457,16 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
 // V9.7 KUNCI KETAT BABAK 2 (MIN. 5 HARI JURNAL NYATA) & BABAK 3 (MIN. 10 HARI JURNAL NYATA)
 // + HAPUS REKAMAN MIDTEST/POSTTEST PREMATUR DARI LOCALSTORAGE
 // ============================================================================
-try {
-  for(let i = 0; i < localStorage.length; i++){
-    const k = localStorage.key(i);
-    if(k && k.startsWith('amabuddy_psych_v7_')){
-      const obj = JSON.parse(localStorage.getItem(k) || '{}');
-      const realDays = getActiveJournalingDaysCount();
-      let modified = false;
-      if(realDays < 5 && obj.midtest){ delete obj.midtest; modified = true; }
-      if(realDays < 10 && !isBatch7PostTestOpenOverride() && obj.posttest){ delete obj.posttest; modified = true; }
-      if(modified) localStorage.setItem(k, JSON.stringify(obj));
-    }
-  }
-} catch(e){}
-
+// V10.14: Startup cleanup midtest/posttest berbasis realDays dihapus agar hasil asesmen di HP baru tidak hilang
 document.getElementById('submitPsychometricBtn')?.addEventListener('click', function(ev){
+  // Batch 8 dikunci oleh kalender WIB resmi (15 Des & 30 Des), bukan jumlah hari jurnal lokal
+  try {
+    const _m = (typeof matchOfficialBatch7Ambassador === 'function')
+      ? matchOfficialBatch7Ambassador(profile?.displayName || $('#sfFullName')?.value || '', profile?.email || '')
+      : null;
+    const _b = _m ? (typeof getStudentBatchNumber === 'function' ? getStudentBatchNumber(_m) : Number(_m.batch_number || (String(_m.code || '').startsWith('AMA8') ? 8 : 7))) : 0;
+    if(_b === 8) return;
+  } catch(e){}
   const realDays = getActiveJournalingDaysCount();
   if(currentPsychStage === 'midtest' && realDays < 5 && !psychForceUnlockOverride){
     ev.stopImmediatePropagation();
@@ -9741,7 +9825,7 @@ async function bridgeNewSupabaseTrackerRowsToSpreadsheets(){
     }
   } catch(e){}
 }
-setTimeout(bridgeNewSupabaseTrackerRowsToSpreadsheets, 2200);
+// V10.13: Dinonaktifkan dari auto-run client agar hemat kuota egress Supabase Free-tier (submit baru sudah langsung sync).
 
 
 
@@ -10055,78 +10139,96 @@ setTimeout(renderAlumniPortalBadge, 900);
 setInterval(() => { if(!document.hidden) syncDynamicRosterAndAlumniStatusFromSupabase(); }, 300000);
 
 
-// V9.8 BIDIRECTIONAL PSYCHOMETRIC SYNC (PULIHKAN STATUS BABAK 1 DARI SUPABASE & LOCALSTORAGE LAMA)
+// V10.13 BIDIRECTIONAL PSYCHOMETRIC SYNC (PULIHKAN & SINKRONKAN PRE-TEST, MID-TEST & POST-TEST)
 async function syncPsychometricStatusWithSupabase(){
   if(!window.supabase || typeof sb === 'undefined') return;
   try {
     const matched = (typeof getCurrentStudentProfileForSiakad === 'function') ? getCurrentStudentProfileForSiakad() : null;
     if(!matched || !matched.code) return;
-    const saved = getSavedPsychAssessments();
+    const saved = getSavedPsychAssessments() || {};
+    const stages = ['pretest', 'midtest', 'posttest'];
 
-    // 1. Jika di perangkat lokal Duta sudah ada pretest, pastikan terkirim ke Supabase dengan as_id & nama resmi mereka (bukan AMA7-001!)
-    if(saved.pretest){
-      const rec = saved.pretest;
+    // 1. Push tahap yang sudah ada di perangkat lokal tapi belum ditandai tersinkron ke Supabase (idempotent upsert)
+    for(const st of stages){
+      const rec = saved[st];
+      if(!rec) continue;
+      const syncedKey = 'amabuddy_psych_synced_v1013_' + matched.code + '_' + st;
+      if(localStorage.getItem(syncedKey)) continue;
       rec.as_id = matched.code;
       rec.full_name = matched.name;
       rec.team_name = matched.team;
       rec.referral_code = matched.referral_code;
-      await sb.from('psychometric_assessments').upsert({
+      const _up = await sb.from('psychometric_assessments').upsert({
         user_id: null,
         as_id: matched.code,
         full_name: matched.name,
         team_name: matched.team,
         referral_code: matched.referral_code,
-        assessment_type: 'pretest',
+        assessment_type: st,
         item_responses: rec.itemResponses || rec.item_responses || {},
-        score_maps15: Number(rec.score_maps15 || 35),
+        score_maps15: Number(rec.score_maps15 || 30),
         score_bsmas: Number(rec.score_bsmas || 15),
-        score_dass_depression: Number(rec.score_dass_depression || 8),
-        score_dass_anxiety: Number(rec.score_dass_anxiety || 8),
-        score_dass_stress: Number(rec.score_dass_stress || 10),
-        score_dass_total: Number(rec.score_dass_total || 26),
-        screentime_hours: Number(rec.screentime_hours || 6),
-        screentime_minutes: Number(rec.screentime_minutes || 30),
-        screentime_total_minutes: Number(rec.screentime_total_minutes || 390),
+        score_dass_depression: Number(rec.score_dass_depression || 0),
+        score_dass_anxiety: Number(rec.score_dass_anxiety || 0),
+        score_dass_stress: Number(rec.score_dass_stress || 0),
+        score_dass_total: Number(rec.score_dass_total || 0),
+        screentime_hours: Number(rec.screentime_hours || 0),
+        screentime_minutes: Number(rec.screentime_minutes || 0),
+        screentime_total_minutes: Number(rec.screentime_total_minutes || 0),
         screentime_proof_url: rec.screentime_proof_url || '',
-        score_sus: null,
-        dwell_time_seconds: Number(rec.dwell_time_seconds || 120)
+        score_sus: st === 'posttest' && rec.score_sus != null ? Number(rec.score_sus) : null,
+        dwell_time_seconds: Number(rec.dwell_time_seconds || 60)
       }, {onConflict: 'as_id,assessment_type'});
-    } else {
-      // 2. Jika di perangkat lokal belum terbaca (misal ganti browser/HP), tarik status Babak 1 mereka dari Supabase
+      if(_up && !_up.error && _up.status >= 200 && _up.status < 300){
+        localStorage.setItem(syncedKey, '1');
+      }
+    }
+
+    // 2. Jika ada tahap (pretest / midtest / posttest) yang belum ada di perangkat lokal, tarik 1x dari Supabase
+    const missingStages = stages.filter(st => !saved[st]);
+    if(missingStages.length > 0){
       const {data, error} = await sb.from('psychometric_assessments')
-        .select('*')
+        .select('id,created_at,as_id,full_name,team_name,referral_code,assessment_type,score_maps15,score_bsmas,score_dass_depression,score_dass_anxiety,score_dass_stress,score_dass_total,screentime_hours,screentime_minutes,screentime_total_minutes,screentime_proof_url,score_sus,dwell_time_seconds')
         .eq('as_id', matched.code)
-        .eq('assessment_type', 'pretest')
-        .limit(1);
+        .in('assessment_type', missingStages)
+        .limit(3);
       if(!error && Array.isArray(data) && data.length > 0){
-        const row = data[0];
-        const restored = {
-          record_id: 'PSYCH-SB-' + row.id,
-          submitted_at: row.created_at || new Date().toISOString(),
-          as_id: row.as_id,
-          full_name: row.full_name,
-          team_name: row.team_name,
-          referral_code: row.referral_code,
-          assessment_type: 'pretest',
-          itemResponses: row.item_responses || {},
-          score_maps15: row.score_maps15,
-          score_bsmas: row.score_bsmas,
-          score_dass_depression: row.score_dass_depression,
-          score_dass_anxiety: row.score_dass_anxiety,
-          score_dass_stress: row.score_dass_stress,
-          score_dass_total: row.score_dass_total,
-          screentime_hours: row.screentime_hours,
-          screentime_minutes: row.screentime_minutes,
-          screentime_total_minutes: row.screentime_total_minutes,
-          screentime_decimal_hours: +(Number(row.screentime_total_minutes || 0) / 60).toFixed(2),
-          screentime_proof_url: row.screentime_proof_url || '',
-          dwell_time_seconds: row.dwell_time_seconds || 120
-        };
-        const all = getSavedPsychAssessments();
-        all.pretest = restored;
-        localStorage.setItem(getPsychStorageKey(), JSON.stringify(all));
-        if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
-        if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
+        const all = getSavedPsychAssessments() || {};
+        let restoredAny = false;
+        data.forEach(row => {
+          const st = String(row.assessment_type || '').toLowerCase();
+          if(!stages.includes(st)) return;
+          all[st] = {
+            record_id: 'PSYCH-SB-' + row.id,
+            submitted_at: row.created_at || new Date().toISOString(),
+            as_id: row.as_id,
+            full_name: row.full_name,
+            team_name: row.team_name,
+            referral_code: row.referral_code,
+            assessment_type: st,
+            itemResponses: {},
+            score_maps15: row.score_maps15,
+            score_bsmas: row.score_bsmas,
+            score_dass_depression: row.score_dass_depression,
+            score_dass_anxiety: row.score_dass_anxiety,
+            score_dass_stress: row.score_dass_stress,
+            score_dass_total: row.score_dass_total,
+            screentime_hours: row.screentime_hours,
+            screentime_minutes: row.screentime_minutes,
+            screentime_total_minutes: row.screentime_total_minutes,
+            screentime_decimal_hours: +(Number(row.screentime_total_minutes || 0) / 60).toFixed(2),
+            screentime_proof_url: row.screentime_proof_url || '',
+            score_sus: row.score_sus != null ? Number(row.score_sus) : null,
+            dwell_time_seconds: row.dwell_time_seconds || 60
+          };
+          localStorage.setItem('amabuddy_psych_synced_v1013_' + matched.code + '_' + st, '1');
+          restoredAny = true;
+        });
+        if(restoredAny){
+          localStorage.setItem(getPsychStorageKey(), JSON.stringify(all));
+          if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
+          if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
+        }
       }
     }
   } catch(e){}
@@ -10463,7 +10565,13 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
     }
 
     const proofUrlVal = String($('#psychStProofUrl')?.value || '').trim();
-    const isValidDriveOrHttp = /^https?:\/\/.+/i.test(proofUrlVal);
+    const isValidDriveOrHttp = (() => {
+      try {
+        const u = new URL(proofUrlVal);
+        const host = u.hostname.toLowerCase();
+        return u.protocol === 'https:' && (host === 'drive.google.com' || host === 'docs.google.com') && u.pathname.length > 1;
+      } catch(e){ return false; }
+    })();
     if(!isValidDriveOrHttp) {
       ev.stopImmediatePropagation(); ev.preventDefault();
       const box = $('#psychStProofBox');
@@ -10509,7 +10617,7 @@ setTimeout(enforceBatch8HardGateUi, 1200);
     // 2. Jika belum ketemu (misalnya Batch 9 / 10+ yang baru ditambah di Panel Admin), cek langsung ke Supabase!
     if(!found && typeof sb !== 'undefined' && sb){
       try {
-        const { data } = await sb.from('ama_ambassador_roster').select('*').ilike('bound_email', lookupEmail).limit(1);
+        const { data } = await sb.from('ama_ambassador_roster').select('as_id,full_name,team_name,position_role,referral_code,batch_number,cohort_status,bound_email').ilike('bound_email', lookupEmail).limit(1);
         if(Array.isArray(data) && data.length > 0){
           const sr = data[0];
           found = {
