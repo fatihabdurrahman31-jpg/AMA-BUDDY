@@ -10810,82 +10810,18 @@ setTimeout(enforceBatch8HardGateUi, 1200);
 // ============================================================================
 // V10.7 CLEAN EMAIL AUTO-DETECT (TANPA DROPDOWN RAMAI — OTOMATIS BATCH 7/8/9/10+)
 // ============================================================================
-(function initCleanEmailAutoDetect(){
-  let _sbEmailTimer = null;
-  async function resolveBaByEmailLive(rawEmail){
-    const em = String(rawEmail || '').trim().toLowerCase();
-    const prev = document.getElementById('authOfficialBaPreview');
-    const wrap = document.getElementById('officialBaSelectorAuthWrap');
-    const sel = document.getElementById('authOfficialBaSelect');
-    const regName = document.getElementById('regName');
-    if(!em || !em.includes('@')){
-      if(prev){
-        prev.style.color = '#334155';
-        prev.innerHTML = 'Ketik <strong>email yang kamu daftarkan di spreadsheet</strong> — sistem otomatis mengenali Nama Lengkap, Divisi, dan Kode Referral resmi AMA Batch 8 kamu.';
-      }
-      if(wrap){ wrap.style.background = '#f8fafc'; wrap.style.borderColor = '#cbd5e1'; }
-      return;
-    }
-
-    // 1. Cek di daftar tertanam (Batch 7 & Batch 8 + yang sudah ditarik dari Supabase)
-    const lookupEmail = em; // V11.0: Tanpa email peserta hardcoded di HTML publik
-    let found = (INITIAL_BATCH7_ROSTER || []).find(r => String(r.email || '').trim().toLowerCase() === lookupEmail) || null;
-
-    // 2. Jika belum ketemu (misalnya Batch 9 / 10+ yang baru ditambah di Panel Admin), cek langsung ke Supabase!
-    if(!found && typeof sb !== 'undefined' && sb){
-      try {
-        const { data } = await sb.from('ama_ambassador_roster').select('as_id,full_name,team_name,position_role,referral_code,batch_number,cohort_status,bound_email').ilike('bound_email', lookupEmail).limit(1);
-        if(Array.isArray(data) && data.length > 0){
-          const sr = data[0];
-          found = {
-            code: sr.as_id || 'AMA',
-            name: sr.full_name || '',
-            team: sr.team_name || '',
-            referral_code: sr.referral_code || '',
-            batch_number: Number(sr.batch_number || 8),
-            email: lookupEmail
-          };
-          if(!INITIAL_BATCH7_ROSTER.some(x => x.code === found.code)) INITIAL_BATCH7_ROSTER.push(found);
-          if(typeof OFFICIAL_BA_EMAIL_MAP !== 'undefined') OFFICIAL_BA_EMAIL_MAP[lookupEmail] = found.name;
-        }
-      } catch(e){}
-    }
-
-    if(found){
-      const bNum = typeof getStudentBatchNumber === 'function' ? getStudentBatchNumber(found) : Number(found.batch_number || 8);
-      const teamShort = String(found.team || '').split('—')[0].trim();
-      if(sel){
-        if(![...sel.options].some(o => o.value === found.name)){
-          const opt = document.createElement('option');
-          opt.value = found.name;
-          opt.textContent = found.name;
-          sel.appendChild(opt);
-        }
-        sel.value = found.name;
-      }
-      if(regName && !regName.value.trim()) regName.value = found.name;
-      if(wrap){ wrap.style.background = '#ecfdf5'; wrap.style.borderColor = '#10b981'; }
-      if(prev){
-        prev.style.color = '#065f46';
-        prev.innerHTML = `<strong>Akun Resmi Terdeteksi (AMA Batch ${bNum}):</strong> ${found.name} · ${teamShort} · Kode Referral: <strong>${found.referral_code}</strong>`;
-      }
-    } else {
-      if(wrap){ wrap.style.background = '#fffbeb'; wrap.style.borderColor = '#f59e0b'; }
-      if(prev){
-        prev.style.color = '#92400e';
-        prev.innerHTML = 'Email ini tidak cocok dengan email pendaftaran di spreadsheet resmi AMA Batch 8. Gunakan email yang sama persis atau hubungi Admin.';
-      }
-    }
+(function setupPreLoginEmailNotice(){
+  // V11.3b: Jangan pernah query ama_ambassador_roster sebelum login (anon) atau menampilkan false warning
+  // karena daftar PII resmi sudah dihapus dari HTML publik & dilindungi RLS.
+  const wrap = document.getElementById('authRosterLockBox') || document.getElementById('authBaPreviewBox');
+  const prev = document.getElementById('authBaPreviewText') || document.getElementById('authRosterLockText');
+  if(wrap){
+    wrap.style.background = '#f5f3ff';
+    wrap.style.borderColor = '#c4b5fd';
   }
-
-  const emailEl = document.getElementById('authEmail');
-  if(emailEl){
-    emailEl.addEventListener('input', () => {
-      clearTimeout(_sbEmailTimer);
-      _sbEmailTimer = setTimeout(() => resolveBaByEmailLive(emailEl.value), 250);
-    });
-    emailEl.addEventListener('blur', () => resolveBaByEmailLive(emailEl.value));
-    if(emailEl.value) resolveBaByEmailLive(emailEl.value);
+  if(prev){
+    prev.style.color = '#4c1d95';
+    prev.innerHTML = 'Gunakan <strong>email resmi pendaftaran AMA Batch 7/8</strong>. Identitas, divisi, dan progresmu diverifikasi otomatis setelah masuk.';
   }
 })();
 
