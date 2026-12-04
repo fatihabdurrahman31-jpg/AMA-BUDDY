@@ -1211,7 +1211,7 @@ a{overflow-wrap:anywhere}
             <div style="flex:1 1 240px;min-width:min(100%,240px);">
               <span style="font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:1.1px;background:rgba(255,255,255,0.16);padding:4px 10px;border-radius:99px;display:inline-block;margin-bottom:6px;">Kode Referral Resmi Brand Ambassador</span>
               <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
-                <strong style="font-size:22px;color:#fef08a;letter-spacing:0.6px;font-family:'Poppins',sans-serif;" id="myOfficialReferralCode">AMA7DOP-DUTA</strong>
+                <strong style="font-size:22px;color:#fef08a;letter-spacing:0.6px;font-family:'Poppins',sans-serif;" id="myOfficialReferralCode">MEMUAT-KODE</strong>
                 <span style="font-size:12px;opacity:0.85;" id="myReferralTeamLabel">Dopamine Team · +5 Poin Bonus per Ajak Teman</span>
               </div>
               <p style="font-size:12px;opacity:0.88;margin:4px 0 0;line-height:1.5;">Bagikan kode atau tautan undanganmu sekali klik tanpa perlu mengetik manual. Saat temanmu bergabung menggunakan tautan ini, kode referralmu tercatat otomatis.</p>
@@ -1690,7 +1690,7 @@ a{overflow-wrap:anywhere}
               <span>Kode Referral Resmi Kamu (Otomatis Terisi sesuai Nama Duta)</span>
               <button type="button" id="trackerCopyRefBtn" style="border:0;background:var(--am);color:#fff;padding:4px 10px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;">Salin Kode &amp; Pesan Share</button>
             </label>
-            <input type="text" id="sfOfficialRefCode" readonly value="AMA7DOP-DUTA" style="font-weight:800;color:var(--am-dark);background:#fff;letter-spacing:0.5px;">
+            <input type="text" id="sfOfficialRefCode" readonly value="MEMUAT-KODE" style="font-weight:800;color:var(--am-dark);background:#fff;letter-spacing:0.5px;">
           </div>
 
           <div class="field">
@@ -2948,7 +2948,12 @@ async function api(action,...args){
       window.__activeSessionEpoch = (window.__activeSessionEpoch || 0) + 1;
       if(typeof loadVerifiedAmbassadorIdentity === 'function'){
         const ctx = await loadVerifiedAmbassadorIdentity(user, window.__activeSessionEpoch);
-        if(ctx && prof){
+        if(!ctx || ctx.error || !ctx.verified || !ctx.as_id){
+          await sb.auth.signOut().catch(()=>{});
+          if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
+          return {success:false, error: ctx?.reason || 'Identitas resmi Duta tidak dapat diverifikasi dari roster.'};
+        }
+        if(prof){
           prof.displayName = ctx.name || prof.displayName;
           prof.participantCode = ctx.as_id || prof.participantCode;
           prof.email = ctx.email || prof.email;
@@ -3246,9 +3251,15 @@ async function handleAuth(event){
     }
 
     profile = res.profile;
-    // V11.0: Tarik 1 baris roster resmi berdasarkan email terverifikasi (sumber tunggal identitas)
+    // V11.3: Wajib berhasil memuat identitas roster resmi sebelum membuka aplikasi
     if(typeof loadVerifiedAmbassadorIdentity === 'function'){
-      await loadVerifiedAmbassadorIdentity(_authUser, _loginEpoch);
+      const _idCtx = await loadVerifiedAmbassadorIdentity(_authUser, _loginEpoch);
+      if(_loginEpoch !== window.__activeSessionEpoch) return;
+      if(!_idCtx || _idCtx.error || !_idCtx.verified || !_idCtx.as_id){
+        await sb.auth.signOut().catch(()=>{});
+        if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
+        throw new Error(_idCtx?.reason || 'Identitas resmi Duta tidak ditemukan pada roster. Hubungi admin AMA-BUDDY.');
+      }
     }
     if(_loginEpoch !== window.__activeSessionEpoch) return;
     await enterApp();
@@ -3404,9 +3415,17 @@ async function enterApp(){
   });
 }
 function logoutLocal(){
+  if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
   window.__isDemoMode=false;
   window.__isJudgeDemoOnly=false;
   window.__demoRows=[];
+  try {
+    const u = new URL(window.location.href);
+    if(u.searchParams.has('demo')){
+      u.searchParams.delete('demo');
+      window.history.replaceState({}, '', u.pathname + (u.search ? u.search : '') + u.hash);
+    }
+  } catch(e){}
   token='';
   profile=null;
   dashboard=null;
@@ -4443,8 +4462,8 @@ async function syncSuperFormFromSupabase(){
                 const sId = String(sf?.extra_meta?.as_id || '').trim();
                 const sEm = String(sf?.extra_meta?.verified_email || sf?.extra_meta?.email || '').trim().toLowerCase();
                 if(sId && _allowedIds.has(sId)) return true;
+                if(sf.user_id && _vOwner.userId && sf.user_id === _vOwner.userId) return true;
                 if(sEm && _vOwner.email && sEm === _vOwner.email) return true;
-                if(_ownerNameNorm && normalizeBaStr(sf.full_name || '') === _ownerNameNorm) return true;
                 return false;
               });
             } else {
@@ -4950,22 +4969,31 @@ $('#closeJourneyBtn2')?.addEventListener('click', closeJourneyModal);
 $('#journeyModal')?.addEventListener('click', e => { if(e.target.id === 'journeyModal') closeJourneyModal(); });
 
 function activateSimulationSession(customEmail=''){
+  // V11.3: Isolasi penuh mode demo — bersihkan sesi Duta sebelumnya & jangan pernah pakai kode/nama Duta nyata
+  if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
   window.__isDemoMode = true;
   window.__isJudgeDemoOnly = true;
   finishAuthBoot();
   setAuthBusy(false);
 
-  const displayName = (window.__verifiedAccountContext?.name || '') || 'Duta Simulasi Batch 7';
+  const displayName = 'Duta Simulasi (Mode Demo)';
 
   profile = {
-    userId: 'sim-ama-batch7',
-    participantCode: 'AMA7-002',
+    userId: 'sim-demo-local',
+    participantCode: 'DEMO-SIMULASI',
     displayName: displayName,
-    email: customEmail || 'ama.batch7@awaremind.id',
+    teamName: 'TIM SIMULASI — Contoh Tampilan',
+    referralCode: 'DEMO-SIMULASI-000',
+    batchNumber: 8,
+    email: 'demo.simulasi@local.preview',
     ageGroup: '18–25 tahun',
     consentAccepted: true,
     guardianConsentStatus: 'not_required'
   };
+  if($('#trackerDivBadge')) $('#trackerDivBadge').textContent = 'Mode Simulasi · Tidak Tersinkron';
+  if($('#myOfficialReferralCode')) $('#myOfficialReferralCode').textContent = 'DEMO-SIMULASI-000';
+  if($('#sfOfficialRefCode')) $('#sfOfficialRefCode').value = 'DEMO-SIMULASI-000';
+  if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = 'Mode Simulasi · Data Contoh (Bukan Duta Nyata)';
 
   const rows = [];
   let cursorDate = previousDateJakarta(today());
@@ -6884,9 +6912,15 @@ async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
     const picked = (!error && Array.isArray(rosterRows))
       ? pickCanonicalVerifiedRosterRow(rosterRows, verifiedEmail)
       : { row: null, linkedAsIds: [], conflict: false };
+    if(error){
+      console.error('Gagal membaca roster resmi dari Supabase:', error);
+      window.__verifiedAccountContext = null;
+      return { error: true, reason: 'Gagal membaca data roster resmi dari server (' + (error.message || 'akses ditolak') + '). Pastikan migrasi SQL V11.3 sudah aktif atau hubungi admin.' };
+    }
     if(picked.conflict){
       console.error('Konflik identitas roster untuk email:', verifiedEmail);
-      return null;
+      window.__verifiedAccountContext = null;
+      return { error: true, reason: 'Terdeteksi konflik identitas roster untuk email ' + verifiedEmail + '. Hubungi admin AMA-BUDDY.' };
     }
     const row = picked.row;
     if(row){
@@ -6933,28 +6967,12 @@ async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
       if(typeof enforceCleanBaIdentity === 'function') enforceCleanBaIdentity();
       return ctx;
     }
-    // Jika tidak cocok tepat 1 baris roster resmi, tetap gunakan akun terverifikasi tanpa menebak nama mirip
-    const fallbackCtx = {
-      userId: authUser.id,
-      email: verifiedEmail,
-      as_id: String(profile?.participantCode || '').trim(),
-      code: String(profile?.participantCode || '').trim(),
-      name: String(authUser.user_metadata?.display_name || profile?.displayName || verifiedEmail.split('@')[0]).trim(),
-      team: '',
-      role: 'Ambassador (Anggota Tim)',
-      referral_code: '',
-      batch_number: 8,
-      cohort_status: 'active',
-      verified: true
+    // V11.3: Fail-closed — JANGAN pernah mengambil nama/kode dari cache lokal jika roster tidak ditemukan
+    window.__verifiedAccountContext = null;
+    return {
+      error: true,
+      reason: 'Email ' + verifiedEmail + ' tidak ditemukan pada roster resmi Duta AMA Batch 7/8 atau akses roster belum aktif. Pastikan email sama persis dengan data pendaftaran atau hubungi admin.'
     };
-    window.__verifiedAccountContext = fallbackCtx;
-    if(profile){
-      profile.userId = fallbackCtx.userId;
-      profile.email = fallbackCtx.email;
-      profile.displayName = fallbackCtx.name;
-    }
-    if(typeof enforceCleanBaIdentity === 'function') enforceCleanBaIdentity();
-    return fallbackCtx;
   } catch(e){
     console.warn('Verified roster lookup warning:', e);
     return null;
@@ -7625,6 +7643,7 @@ async function syncAccountRegistrationToBackend(profObj){
 // Pastikan saat mengisi Daily SoulCheck di mode demo / akun baru, data juga dicatat ke `ama_superform_submissions` (TANPA kolom referral_code yang bikin error!)
 const _v83SyncDailySoulCheck = syncDailySoulCheckToSpreadsheet;
 syncDailySoulCheckToSpreadsheet = async function(payload, quickScreenTimeHours){
+  if(window.__isDemoMode || window.__isJudgeDemoOnly) return;
   _v83SyncDailySoulCheck(payload, quickScreenTimeHours);
   if(window.supabase){
     try {
@@ -7693,8 +7712,8 @@ async function autoFlushAllLocalStorageToBackend(){
         const allowedIds = new Set([ctx.as_id, ...(ctx.linked_as_ids || [])].filter(Boolean));
         // Hanya kirim ulang laporan yang terikat jelas ke pemilik sesi terverifikasi saat ini (termasuk riwayat HP lama milik sendiri)
         const isOwnedByCurrent = (sfAsId && allowedIds.has(sfAsId))
-          || (sfEmail && ctx.email && sfEmail === ctx.email)
-          || (!sfAsId && !sfEmail && ctxNameNorm && sfNameNorm === ctxNameNorm);
+          || (sf?.user_id && ctx.userId && sf.user_id === ctx.userId)
+          || (sfEmail && ctx.email && sfEmail === ctx.email);
         if(!isOwnedByCurrent) continue;
         const meta = Object.assign({}, sf.extra_meta || {});
         meta.as_id = ctx.as_id;
@@ -8271,20 +8290,41 @@ getCurrentStudentProfileForSiakad = function(){
     });
   }
 
+  if(window.__isDemoMode || window.__isJudgeDemoOnly){
+    return computeSiakadAcademicRecord({
+      code: 'DEMO-SIMULASI',
+      as_id: 'DEMO-SIMULASI',
+      name: 'Duta Simulasi (Mode Demo)',
+      team: 'TIM SIMULASI — Contoh Tampilan',
+      role: 'Mode Simulasi (Bukan Duta Nyata)',
+      referral_code: 'DEMO-SIMULASI-000',
+      batch_number: 8,
+      official_base_total: 0,
+      base_zoom_pts: 0,
+      base_wajib_pts: 0,
+      base_challenge_pts: 0,
+      base_inisiatif_pts: 0,
+      base_referral_pts: 0,
+      base_final_project_pts: 0,
+      base_cohort_pts: 0,
+      ema_days: 0
+    });
+  }
   return computeSiakadAcademicRecord({
-    code: profile?.participantCode || 'AS-BELUM-TERTAUT',
-    name: rawName || 'Pilih Nama Resmi Duta Batch 7',
-    team: $('#sfTeam')?.value || 'DOPAMINE TEAM — Creative Storyteller',
-    role: $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
-    official_base_total: 55,
+    code: 'AS-BELUM-TERTAUT',
+    name: 'Identitas Belum Terverifikasi',
+    team: '',
+    role: 'Ambassador (Anggota Tim)',
+    batch_number: 8,
+    official_base_total: 0,
     base_zoom_pts: 0,
-    base_wajib_pts: 15,
+    base_wajib_pts: 0,
     base_challenge_pts: 0,
     base_inisiatif_pts: 0,
     base_referral_pts: 0,
     base_final_project_pts: 0,
-    base_cohort_pts: 40,
-    ema_days: Number(dashboard?.activeDays || 0)
+    base_cohort_pts: 0,
+    ema_days: 0
   });
 };
 
@@ -9079,7 +9119,7 @@ $('#authForm')?.addEventListener('submit', e => {
     } catch(e){}
 
     let confirmed = false;
-    if(window.supabase && typeof sb !== 'undefined'){
+    if(!window.__isDemoMode && !window.__isJudgeDemoOnly && window.supabase && typeof sb !== 'undefined'){
       try {
         const _vCtx2 = window.__verifiedAccountContext;
         extraMeta.as_id = _vCtx2?.as_id || profile?.participantCode || extraMeta.as_id || '';
@@ -9517,31 +9557,40 @@ resolveOfficialReferralCode = function(nameStr, teamStr){
     if(byEm && byEm.referral_code) return byEm.referral_code;
   }
 
-  return 'AMA7DOP-GHEFIRA';
+  if(window.__isDemoMode || window.__isJudgeDemoOnly) return 'DEMO-SIMULASI-000';
+  if(window.__verifiedAccountContext?.referral_code) return window.__verifiedAccountContext.referral_code;
+  return 'BELUM-TERTAUT';
 };
 
 populateBatch7AutocompleteAndReferral = function(){
-  const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = ($('#sfFullName')?.value || profile?.displayName || '').trim();
-  const matched = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
-    ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
-    : matchOfficialBatch7Ambassador(rawName, cleanEmail);
-
-  const myName = matched ? matched.name : (rawName || 'Duta AwareMind');
-  const teamVal = matched ? matched.team : ($('#sfTeam')?.value || 'DOPAMINE TEAM — Creative Storyteller');
-  const refCode = matched ? matched.referral_code : resolveOfficialReferralCode(myName, teamVal);
-
-  if(matched){
-    if($('#sfFullName')) $('#sfFullName').value = matched.name;
-    if($('#sfTeam')) $('#sfTeam').value = matched.team;
-    if($('#sfRole') && matched.role) $('#sfRole').value = matched.role;
+  if(window.__isDemoMode || window.__isJudgeDemoOnly){
+    const myName = 'Duta Simulasi (Mode Demo)';
+    const teamVal = 'TIM SIMULASI — Contoh Tampilan';
+    const refCode = 'DEMO-SIMULASI-000';
+    if($('#sfFullName')){ $('#sfFullName').value = myName; $('#sfFullName').readOnly = true; }
+    if($('#myOfficialReferralCode')) $('#myOfficialReferralCode').textContent = refCode;
+    if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = 'Mode Simulasi · Data Contoh (Bukan Duta Nyata)';
+    if($('#sfOfficialRefCode')) $('#sfOfficialRefCode').value = refCode;
+    if($('#trackerDivBadge')) $('#trackerDivBadge').textContent = 'Mode Simulasi · Tidak Tersinkron';
+    return { myName, teamVal, refCode };
   }
 
-  if($('#myOfficialReferralCode')) $('#myOfficialReferralCode').textContent = refCode;
-  if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = `${teamVal.split('—')[0].trim()} · Kode Referral Resmi (${matched ? matched.name : '72 Duta Batch 7'})`;
-  if($('#sfOfficialRefCode')) $('#sfOfficialRefCode').value = refCode;
+  const vCtx = window.__verifiedAccountContext;
+  if(vCtx && vCtx.verified && vCtx.as_id){
+    const myName = (vCtx.name || profile?.displayName || '').trim();
+    const teamVal = (vCtx.team || '').trim();
+    const refCode = (vCtx.referral_code || 'BELUM-TERTAUT').trim();
+    if($('#sfFullName')){ $('#sfFullName').value = myName; $('#sfFullName').readOnly = true; }
+    if(teamVal && $('#sfTeam')) $('#sfTeam').value = teamVal;
+    if(vCtx.role && $('#sfRole')) $('#sfRole').value = vCtx.role;
+    if($('#myOfficialReferralCode')) $('#myOfficialReferralCode').textContent = refCode;
+    if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = `${(teamVal || 'Tim Resmi').split('—')[0].trim()} · Kode Referral Resmi Batch ${vCtx.batch_number || 8}`;
+    if($('#sfOfficialRefCode')) $('#sfOfficialRefCode').value = refCode;
+    if($('#trackerDivBadge')) $('#trackerDivBadge').textContent = 'Sinkronisasi Aktif';
+    return { myName, teamVal, refCode };
+  }
 
-  return { myName, teamVal, refCode };
+  return { myName: '', teamVal: '', refCode: 'BELUM-TERTAUT' };
 };
 
 // Perbarui juga tampilan dropdown #authOfficialBaSelect agar menampilkan Kode Referral Resmi setiap Duta
