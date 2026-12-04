@@ -4432,8 +4432,25 @@ async function syncSuperFormFromSupabase(){
         const newFromSb = sbMapped.filter(x => !x.sheet_row_id || Number(x.sheet_row_id) > 314);
         let localCustom = [];
         try {
-          localCustom = JSON.parse(localStorage.getItem('amabuddy_superform_custom_v7') || '[]');
-          if(!Array.isArray(localCustom)) localCustom = [];
+          const rawLocal = JSON.parse(localStorage.getItem('amabuddy_superform_custom_v7') || '[]');
+          const _vOwner = window.__verifiedAccountContext;
+          if(Array.isArray(rawLocal)){
+            if(_vOwner && _vOwner.verified){
+              const _allowedIds = new Set([_vOwner.as_id, ...(_vOwner.linked_as_ids || [])].filter(Boolean));
+              const _ownerNameNorm = normalizeBaStr(_vOwner.name || '');
+              localCustom = rawLocal.filter(sf => {
+                if(!sf) return false;
+                const sId = String(sf?.extra_meta?.as_id || '').trim();
+                const sEm = String(sf?.extra_meta?.verified_email || sf?.extra_meta?.email || '').trim().toLowerCase();
+                if(sId && _allowedIds.has(sId)) return true;
+                if(sEm && _vOwner.email && sEm === _vOwner.email) return true;
+                if(_ownerNameNorm && normalizeBaStr(sf.full_name || '') === _ownerNameNorm) return true;
+                return false;
+              });
+            } else {
+              localCustom = rawLocal;
+            }
+          }
         } catch(_){}
         const liveSheetExtra = Array.isArray(window.__liveSheetExtraRows) ? window.__liveSheetExtraRows : [];
         const allNew = [...localCustom, ...newFromSb, ...liveSheetExtra];
@@ -5600,11 +5617,12 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
   if(window.supabase){
     try {
       const refCodeVal = (typeof populateBatch7AutocompleteAndReferral === 'function' ? populateBatch7AutocompleteAndReferral().refCode : '');
+      const _vPsy = window.__verifiedAccountContext;
       await sb.from('ama_superform_submissions').insert({
-        user_id: null,
+        user_id: _vPsy?.userId || profile?.userId || null,
         submitted_at_raw: record.submitted_at,
-        team_name: record.team_name,
-        full_name: record.full_name,
+        team_name: _vPsy?.team || record.team_name,
+        full_name: _vPsy?.name || record.full_name,
         position_role: $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
         report_category: 'Asesmen Kapsul — ' + String(record.assessment_type || 'pretest').toUpperCase(),
         activity_title: `Kapsul ${String(record.assessment_type||'pretest').toUpperCase()} · MAPS:${record.score_maps15} · BSMAS:${record.score_bsmas} · DASS:${record.score_dass_total} · Layar:${record.screentime_total_minutes}m`,
@@ -5963,6 +5981,20 @@ function populateBatch7AutocompleteAndReferral(){
     dl.innerHTML = siakadRoster.map(r => `<option value="${esc(r.name)}">${esc(r.referral_code || '')} · ${esc(r.team.split('—')[0].trim())}</option>`).join('');
   }
 
+  const vCtx = window.__verifiedAccountContext;
+  if(vCtx && vCtx.verified && vCtx.as_id){
+    const myName = (vCtx.name || $('#sfFullName')?.value || profile?.displayName || 'Duta AwareMind').trim();
+    const teamVal = (vCtx.team || $('#sfTeam')?.value || '').trim();
+    const refCode = (vCtx.referral_code || resolveOfficialReferralCode(myName, teamVal)).trim();
+    if($('#sfFullName')){ $('#sfFullName').value = myName; $('#sfFullName').readOnly = true; }
+    if(teamVal && $('#sfTeam')) $('#sfTeam').value = teamVal;
+    if(vCtx.role && $('#sfRole')) $('#sfRole').value = vCtx.role;
+    if($('#myOfficialReferralCode')) $('#myOfficialReferralCode').textContent = refCode;
+    if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = `${(teamVal || 'Tim Resmi').split('—')[0].trim()} · Kode Resmi Duta Batch ${vCtx.batch_number || 8}`;
+    if($('#sfOfficialRefCode')) $('#sfOfficialRefCode').value = refCode;
+    return { myName, teamVal, refCode };
+  }
+
   const myName = ($('#sfFullName')?.value || profile?.displayName || 'Duta AwareMind').trim();
   const matched = siakadRoster.find(r => r.name.toLowerCase().replace(/’/g, "'") === myName.toLowerCase().replace(/’/g, "'"));
   if(matched && $('#sfTeam')){
@@ -5971,10 +6003,10 @@ function populateBatch7AutocompleteAndReferral(){
   }
 
   const teamVal = matched ? matched.team : ($('#sfTeam')?.value || 'DOPAMINE TEAM — Creative Storyteller');
-  const refCode = resolveOfficialReferralCode(myName, teamVal);
+  const refCode = (matched?.referral_code || resolveOfficialReferralCode(myName, teamVal));
 
   if($('#myOfficialReferralCode')) $('#myOfficialReferralCode').textContent = refCode;
-  if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = `${teamVal.split('—')[0].trim()} · Kode Resmi Duta (${siakadRoster.length} Duta Terdaftar)`;
+  if($('#myReferralTeamLabel')) $('#myReferralTeamLabel').textContent = `${teamVal.split('—')[0].trim()} · Kode Resmi Duta`;
   if($('#sfOfficialRefCode')) $('#sfOfficialRefCode').value = refCode;
   return { myName, teamVal, refCode };
 }
@@ -6976,6 +7008,7 @@ window.__resetSessionIdentityState = function(){
   window.__activeSessionEpoch = (window.__activeSessionEpoch || 0) + 1;
   window.__verifiedAccountContext = null;
   window.__cloudPsychByBaKey = {};
+  if(Array.isArray(INITIAL_BATCH7_ROSTER)) INITIAL_BATCH7_ROSTER.length = 0;
   try {
     localStorage.removeItem('amabuddy_active_user_display_name');
     localStorage.removeItem('amabuddy_selected_ba_name_v73');
@@ -7528,11 +7561,12 @@ async function syncAccountRegistrationToBackend(profObj){
   const regSyncKey = 'amabuddy_reg_synced_v87_' + fullName.toLowerCase().replace(/[^a-z0-9]/g, '_');
   if(!localStorage.getItem(regSyncKey) && window.supabase){
     try {
+      const _vReg = window.__verifiedAccountContext;
       const {error} = await sb.from('ama_superform_submissions').insert({
-        user_id: null,
+        user_id: _vReg?.userId || profile?.userId || null,
         submitted_at_raw: new Date().toLocaleString('id-ID', {timeZone: 'Asia/Jakarta'}),
-        team_name: teamVal,
-        full_name: fullName,
+        team_name: _vReg?.team || teamVal,
+        full_name: _vReg?.name || fullName,
         position_role: $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
         report_category: 'Registrasi Akun Duta',
         activity_title: 'Pendaftaran / Aktivasi Akun: ' + fullName + ' (' + refCode + ')',
@@ -7596,12 +7630,13 @@ syncDailySoulCheckToSpreadsheet = async function(payload, quickScreenTimeHours){
     try {
       const { myName, teamVal, refCode } = populateBatch7AutocompleteAndReferral();
       const sc = scoreNow();
+      const _vSc = window.__verifiedAccountContext;
       await sb.from('ama_superform_submissions').insert({
-        user_id: null,
+        user_id: _vSc?.userId || profile?.userId || null,
         submitted_at_raw: new Date().toLocaleString('id-ID', {timeZone: 'Asia/Jakarta'}),
-        team_name: teamVal,
-        full_name: myName,
-        position_role: $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
+        team_name: _vSc?.team || teamVal,
+        full_name: _vSc?.name || myName,
+        position_role: _vSc?.role || $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
         report_category: 'Daily SoulCheck — Jurnal Harian',
         activity_title: `Daily SoulCheck (${payload.date || today()}) · Mood: ${payload.mood || 'Baik'} · Skor: ${sc}/100`,
         proof_link: null,
@@ -7612,7 +7647,10 @@ syncDailySoulCheckToSpreadsheet = async function(payload, quickScreenTimeHours){
         points_awarded: 5,
         extra_meta: {
           is_soulcheck: true,
-          referral_code: refCode,
+          as_id: _vSc?.as_id || profile?.participantCode || '',
+          email: _vSc?.email || profile?.email || '',
+          verified_email: _vSc?.email || profile?.email || '',
+          referral_code: _vSc?.referral_code || refCode,
           local_date: payload.date || today(),
           as_id: profile?.participantCode || 'AS-BATCH7',
           mood: payload.mood || 'Baik',
@@ -7649,11 +7687,18 @@ async function autoFlushAllLocalStorageToBackend(){
       for(const sf of customSf){
         if(epoch !== window.__activeSessionEpoch) return;
         const sfAsId = String(sf?.extra_meta?.as_id || '').trim();
-        const sfEmail = String(sf?.extra_meta?.verified_email || '').trim().toLowerCase();
-        // Hanya kirim ulang laporan yang terikat jelas ke pemilik sesi terverifikasi saat ini
-        if(sfAsId !== ctx.as_id && (!sfEmail || sfEmail !== ctx.email)) continue;
+        const sfEmail = String(sf?.extra_meta?.verified_email || sf?.extra_meta?.email || '').trim().toLowerCase();
+        const sfNameNorm = typeof normalizeBaStr === 'function' ? normalizeBaStr(sf?.full_name || '') : String(sf?.full_name || '').trim().toLowerCase();
+        const ctxNameNorm = typeof normalizeBaStr === 'function' ? normalizeBaStr(ctx.name || '') : String(ctx.name || '').trim().toLowerCase();
+        const allowedIds = new Set([ctx.as_id, ...(ctx.linked_as_ids || [])].filter(Boolean));
+        // Hanya kirim ulang laporan yang terikat jelas ke pemilik sesi terverifikasi saat ini (termasuk riwayat HP lama milik sendiri)
+        const isOwnedByCurrent = (sfAsId && allowedIds.has(sfAsId))
+          || (sfEmail && ctx.email && sfEmail === ctx.email)
+          || (!sfAsId && !sfEmail && ctxNameNorm && sfNameNorm === ctxNameNorm);
+        if(!isOwnedByCurrent) continue;
         const meta = Object.assign({}, sf.extra_meta || {});
         meta.as_id = ctx.as_id;
+        meta.email = ctx.email;
         meta.verified_email = ctx.email;
         meta.referral_code = ctx.referral_code || meta.referral_code || '';
         if(!meta.client_submission_key){
@@ -8171,8 +8216,36 @@ computeSiakadAcademicRecord = function(studentObj){
   };
 };
 
-// Profil Duta yang Sedang Login
+// Profil Duta yang Sedang Login (V11.2: Prioritas mutlak window.__verifiedAccountContext dari Supabase Auth)
 getCurrentStudentProfileForSiakad = function(){
+  const vCtx = window.__verifiedAccountContext;
+  if(vCtx && vCtx.verified && vCtx.as_id){
+    if(profile){
+      profile.displayName = vCtx.name || profile.displayName;
+      profile.participantCode = vCtx.as_id;
+      profile.email = vCtx.email || profile.email;
+      profile.teamName = vCtx.team || profile.teamName;
+      profile.referralCode = vCtx.referral_code || profile.referralCode;
+      profile.batchNumber = vCtx.batch_number;
+    }
+    const realEmaDays = Number(dashboard?.activeDays || 0);
+    return computeSiakadAcademicRecord({
+      code: vCtx.as_id,
+      as_id: vCtx.as_id,
+      name: vCtx.name,
+      team: vCtx.team || $('#sfTeam')?.value || '',
+      role: vCtx.role || 'Ambassador (Anggota Tim)',
+      email: vCtx.email,
+      referral_code: vCtx.referral_code || '',
+      batch_number: Number(vCtx.batch_number || (String(vCtx.as_id).startsWith('AMA8') ? 8 : 7)),
+      cohort_status: vCtx.cohort_status || 'active',
+      official_base_total: Number(vCtx.official_base_total || 0),
+      base_zoom_pts: Number(vCtx.base_zoom_pts || 0),
+      base_final_project_pts: Number(vCtx.base_final_project_pts || 0),
+      ema_days: realEmaDays > 0 ? realEmaDays : 0
+    });
+  }
+
   const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
   const rawName = (profile?.displayName || localStorage.getItem('amabuddy_selected_ba_name_v73') || $('#sfFullName')?.value || '').trim();
 
@@ -9008,12 +9081,17 @@ $('#authForm')?.addEventListener('submit', e => {
     let confirmed = false;
     if(window.supabase && typeof sb !== 'undefined'){
       try {
+        const _vCtx2 = window.__verifiedAccountContext;
+        extraMeta.as_id = _vCtx2?.as_id || profile?.participantCode || extraMeta.as_id || '';
+        extraMeta.email = _vCtx2?.email || profile?.email || extraMeta.email || '';
+        extraMeta.verified_email = _vCtx2?.email || profile?.email || '';
+        if(_vCtx2?.referral_code) extraMeta.referral_code = _vCtx2.referral_code;
         const result = await sb.from('ama_superform_submissions').insert({
-          user_id: null,
+          user_id: _vCtx2?.userId || profile?.userId || null,
           submitted_at_raw: nowStr,
-          team_name: team,
-          full_name: fullName,
-          position_role: role,
+          team_name: _vCtx2?.team || team,
+          full_name: _vCtx2?.name || fullName,
+          position_role: _vCtx2?.role || role,
           report_category: reportCategory,
           activity_title: activityTitle,
           proof_link: proofLink || null,
@@ -10013,20 +10091,14 @@ function persistActiveBaSession(profObj){
   } catch(e){}
 }
 
-// Hook activateFreshAccountSession & enterApp agar setiap sesi login PASTI tersimpan permanen di localStorage
-const _v102OrigActivateFresh = activateFreshAccountSession;
-activateFreshAccountSession = function(email, customDisplayName, customAgeGroup, isNewRegistration){
-  _v102OrigActivateFresh(email, customDisplayName, customAgeGroup, isNewRegistration);
-  persistActiveBaSession(profile);
-};
-
+// V11.2c: Nonaktifkan auto-login localStorage V10.2 tanpa sesi Supabase Auth.
+// Sesi persisten kini sepenuhnya dikelola oleh Supabase Auth JWT + verifyAwareSoulSessionApi.
 const _v102OrigEnterApp = enterApp;
 enterApp = async function(){
-  if(profile) persistActiveBaSession(profile);
+  if(profile && window.__verifiedAccountContext?.verified) persistActiveBaSession(profile);
   return await _v102OrigEnterApp();
 };
 
-// Hanya hapus sesi permanen saat pengguna BENAR-BENAR menekan tombol Keluar (Logout)
 const _v102OrigLogout = logout;
 logout = async function(){
   window.__explicitLogoutRequested = true;
@@ -10034,38 +10106,12 @@ logout = async function(){
   return await _v102OrigLogout();
 };
 
-// Lindungi showAuthScreen agar TIDAK PERNAH menendang keluar Duta yang sedang aktif mengisi Kenali Diri / Tracker!
 const _v102OrigShowAuthScreen = showAuthScreen;
 showAuthScreen = function(message){
-  if(!window.__explicitLogoutRequested){
-    try {
-      const savedSess = JSON.parse(localStorage.getItem(ACTIVE_SESSION_PERSIST_KEY) || 'null');
-      if(savedSess && (savedSess.email || savedSess.displayName)){
-        if(!document.body.classList.contains('app-authenticated')){
-          activateFreshAccountSession(savedSess.email, savedSess.displayName, savedSess.ageGroup || '18–25 tahun', false);
-        }
-        return;
-      }
-    } catch(e){}
-  }
   window.__explicitLogoutRequested = false;
+  try { localStorage.removeItem(ACTIVE_SESSION_PERSIST_KEY); } catch(e){}
   return _v102OrigShowAuthScreen(message);
 };
-
-// Auto-pulihkan sesi segera saat halaman dibuka ulang (mis. setelah HP membuka Galeri untuk upload Screenshot Waktu Layar)
-(function autoRestorePersistedSessionOnBoot(){
-  try {
-    if(passwordRecoveryMode) return;
-    const savedSess = JSON.parse(localStorage.getItem(ACTIVE_SESSION_PERSIST_KEY) || 'null');
-    if(savedSess && (savedSess.email || savedSess.displayName)){
-      activateFreshAccountSession(savedSess.email, savedSess.displayName, savedSess.ageGroup || '18–25 tahun', false);
-      const lastPage = localStorage.getItem('amabuddy_last_active_page_v10');
-      if(lastPage && lastPage !== 'home' && typeof jump === 'function'){
-        setTimeout(() => jump(lastPage), 120);
-      }
-    }
-  } catch(e){}
-})();
 
 // Catat halaman terakhir yang dibuka agar jika HP reload saat pilih foto di Kenali Diri, langsung kembali ke Kenali Diri!
 const _v102OrigJump = jump;
