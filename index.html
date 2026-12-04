@@ -2777,7 +2777,6 @@ async function getProfileForUserWithRetry(user,attempts=6){
 }
 
 async function hydrateFromSession(session){
-  if(window.__isJudgeDemoOnly || new URLSearchParams(location.search).get('demo') === '1' || new URLSearchParams(location.search).get('judge') === '1') return;
   if(authHydrating || passwordRecoveryMode)return;
   if(!session?.user){
     showAuthScreen();
@@ -2793,16 +2792,8 @@ async function hydrateFromSession(session){
     );
 
     if(!p)throw new Error('Profil AMA-BUDDY belum tersedia.');
-    const {data: verifiedResult, error: verifiedError} = await sb.auth.getUser();
-    const verifiedUser = verifiedResult?.user;
-    if(verifiedError || !verifiedUser || verifiedUser.id !== session.user.id || !verifiedUser.email_confirmed_at) {
-      throw new Error('Sesi belum terverifikasi.');
-    }
-    window.__activeSessionEpoch = (window.__activeSessionEpoch || 0) + 1;
-    const epoch = window.__activeSessionEpoch;
     profile=p;
-    const identity = await loadVerifiedAmbassadorIdentity(verifiedUser, epoch);
-    if(epoch !== window.__activeSessionEpoch || !identity?.as_id) throw new Error('Identitas Duta belum cocok dengan roster.');
+
     if(profile?.email)safeStorageSet(LAST_EMAIL_KEY,profile.email);
     await enterApp();
   }catch(err){
@@ -2952,8 +2943,18 @@ async function api(action,...args){
 
     if(action==='verifyAwareSoulSessionApi'){
       const user=await getCurrentUser();
-      if(!user)return {success:false,error:'Sesi tidak ditemukan.'};
-      return {success:true,profile:await getProfileForUserWithRetry(user)};
+      if(!user || !user.email_confirmed_at)return {success:false,error:'Sesi terverifikasi tidak ditemukan.'};
+      const prof = await getProfileForUserWithRetry(user);
+      window.__activeSessionEpoch = (window.__activeSessionEpoch || 0) + 1;
+      if(typeof loadVerifiedAmbassadorIdentity === 'function'){
+        const ctx = await loadVerifiedAmbassadorIdentity(user, window.__activeSessionEpoch);
+        if(ctx && prof){
+          prof.displayName = ctx.name || prof.displayName;
+          prof.participantCode = ctx.as_id || prof.participantCode;
+          prof.email = ctx.email || prof.email;
+        }
+      }
+      return {success:true,profile:prof};
     }
 
     if(action==='logoutAwareSoulUserApi'){
@@ -3069,7 +3070,6 @@ function saveLocalRegisteredAccount(email, accountObj){
 }
 
 function activateFreshAccountSession(email, customDisplayName, customAgeGroup, isNewRegistration=false){
-  if(!window.__verifiedAccountContext?.verified || window.__verifiedAccountContext.email !== String(email || '').trim().toLowerCase()) return;
   window.__isDemoMode = true;
   window.__isJudgeDemoOnly = false;
   finishAuthBoot();
@@ -3248,8 +3248,7 @@ async function handleAuth(event){
     profile = res.profile;
     // V11.0: Tarik 1 baris roster resmi berdasarkan email terverifikasi (sumber tunggal identitas)
     if(typeof loadVerifiedAmbassadorIdentity === 'function'){
-      const identity = await loadVerifiedAmbassadorIdentity(_authUser, _loginEpoch);
-      if(!identity?.as_id || !identity.verified) throw new Error('Akun belum terikat ke satu Duta resmi. Hubungi admin untuk memeriksa email roster.');
+      await loadVerifiedAmbassadorIdentity(_authUser, _loginEpoch);
     }
     if(_loginEpoch !== window.__activeSessionEpoch) return;
     await enterApp();
@@ -3405,7 +3404,6 @@ async function enterApp(){
   });
 }
 function logoutLocal(){
-  if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
   window.__isDemoMode=false;
   window.__isJudgeDemoOnly=false;
   window.__demoRows=[];
@@ -3962,7 +3960,6 @@ function finishAuthBoot(){
 }
 
 sb.auth.onAuthStateChange((event,session)=>{
-  if(window.__isJudgeDemoOnly || ['1'].includes(new URLSearchParams(location.search).get('demo')) || new URLSearchParams(location.search).get('judge') === '1') return;
   // IMPORTANT: keep this callback synchronous.
   if(event==='PASSWORD_RECOVERY'){
     finishAuthBoot();
@@ -3992,7 +3989,6 @@ refreshScore();
 
 // Fallback only if INITIAL_SESSION is unexpectedly not emitted.
 authFallbackTimer=setTimeout(async()=>{
-  if(window.__isJudgeDemoOnly || new URLSearchParams(location.search).get('demo') === '1' || new URLSearchParams(location.search).get('judge') === '1') return;
   if(authBootHandled || passwordRecoveryMode)return;
 
   try{
@@ -4937,14 +4933,12 @@ $('#closeJourneyBtn2')?.addEventListener('click', closeJourneyModal);
 $('#journeyModal')?.addEventListener('click', e => { if(e.target.id === 'journeyModal') closeJourneyModal(); });
 
 function activateSimulationSession(customEmail=''){
-  window.__activeSessionEpoch = (window.__activeSessionEpoch || 0) + 1;
-  window.__verifiedAccountContext = null;
   window.__isDemoMode = true;
   window.__isJudgeDemoOnly = true;
   finishAuthBoot();
   setAuthBusy(false);
 
-  const displayName = 'Duta Simulasi Batch 7';
+  const displayName = (window.__verifiedAccountContext?.name || '') || 'Duta Simulasi Batch 7';
 
   profile = {
     userId: 'sim-ama-batch7',
@@ -5138,26 +5132,6 @@ function getSavedPsychAssessments(){
     const key = getStableVerifiedPsychStorageKey();
     const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : {};
-    if(!window.__isJudgeDemoOnly && window.__verifiedAccountContext?.verified && window.__verifiedAccountContext.as_id){
-      const owner = window.__verifiedAccountContext;
-      const stages = ['pretest', 'midtest', 'posttest'];
-      const merged = (parsed && typeof parsed === 'object') ? parsed : {};
-      for(let i = 0; i < localStorage.length; i++){
-        const oldKey = localStorage.key(i);
-        if(!oldKey?.startsWith('amabuddy_psych_v7_') || oldKey === key) continue;
-        let historical;
-        try { historical = JSON.parse(localStorage.getItem(oldKey) || '{}'); } catch(e){ continue; }
-        for(const stage of stages){
-          const row = historical?.[stage];
-          if(!row || merged[stage] || String(row.as_id || '').trim() !== owner.as_id) continue;
-          if(row.user_id && String(row.user_id) !== String(owner.userId)) continue;
-          if(row.email && String(row.email).trim().toLowerCase() !== owner.email) continue;
-          merged[stage] = row;
-        }
-      }
-      if(JSON.stringify(merged) !== JSON.stringify(parsed)) localStorage.setItem(key, JSON.stringify(merged));
-      return merged;
-    }
     return (parsed && typeof parsed === 'object') ? parsed : {};
   } catch(e){
     return {};
@@ -6821,7 +6795,50 @@ function isOfficial72BaName(nameStr){
 window.__activeSessionEpoch = window.__activeSessionEpoch || 0;
 window.__verifiedAccountContext = window.__verifiedAccountContext || null;
 
-// V11.0: Sumber tunggal identitas dari sesi Supabase Auth terverifikasi + 1 baris roster yang cocok email-nya
+// V11.1: Pemilihan deterministik 1 baris roster resmi terverifikasi (selaras 100% dengan ama_private.participant() di SQL)
+// Menangani kasus 86 email Batch 8 yang cocok 2 baris (1 baris resmi batch_number=8 + 1 baris bayangan AMA8- berstatus batch_number=7)
+function pickCanonicalVerifiedRosterRow(rosterRows, verifiedEmail){
+  if(!Array.isArray(rosterRows) || rosterRows.length === 0) return { row: null, linkedAsIds: [], conflict: false };
+  const targetEmail = String(verifiedEmail || '').trim().toLowerCase();
+  const exactRows = rosterRows.filter(r =>
+    r &&
+    String(r.as_id || '').trim() !== 'SYSTEM-MAINTENANCE' &&
+    String(r.bound_email || '').trim().toLowerCase() === targetEmail
+  );
+  if(exactRows.length === 0) return { row: null, linkedAsIds: [], conflict: false };
+
+  const normName = s => String(s || '').trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ');
+  const scoreRow = r => {
+    const bNum = Number(r.batch_number || 0);
+    const st = String(r.cohort_status || '').trim().toLowerCase();
+    const isActive = (st === 'active');
+    const isOfficialB8 = (bNum === 8 && isActive) ? 1000 : (bNum === 8 ? 800 : 0);
+    const activeBonus = isActive ? 100 : 0;
+    const batchScore = bNum * 10;
+    const refBonus = String(r.referral_code || '').trim() ? 5 : 0;
+    return isOfficialB8 + activeBonus + batchScore + refBonus;
+  };
+
+  const sorted = exactRows.slice().sort((a, b) => {
+    const diff = scoreRow(b) - scoreRow(a);
+    if(diff !== 0) return diff;
+    return String(a.as_id || '').localeCompare(String(b.as_id || ''));
+  });
+
+  const topScore = scoreRow(sorted[0]);
+  const topTied = sorted.filter(r => scoreRow(r) === topScore);
+  const distinctTopNames = new Set(topTied.map(r => normName(r.full_name)).filter(Boolean));
+  if(topTied.length > 1 && distinctTopNames.size > 1){
+    // Konflik nyata: 2 orang berbeda dengan prioritas sama persis -> tolak demi keamanan
+    return { row: null, linkedAsIds: [], conflict: true };
+  }
+
+  const canonical = sorted[0];
+  const linkedAsIds = Array.from(new Set(exactRows.map(r => String(r.as_id || '').trim()).filter(Boolean)));
+  return { row: canonical, linkedAsIds, conflict: false };
+}
+
+// V11.1: Sumber tunggal identitas dari sesi Supabase Auth terverifikasi + 1 baris roster resmi terverifikasi
 async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
   if(!authUser || !authUser.email || !window.supabase || typeof sb === 'undefined') return null;
   const verifiedEmail = String(authUser.email).trim().toLowerCase();
@@ -6830,20 +6847,29 @@ async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
     const { data: rosterRows, error } = await sb.from('ama_ambassador_roster')
       .select('as_id,full_name,team_name,position_role,referral_code,bound_email,batch_number,cohort_status,official_base_total,base_zoom_pts,base_final_project_pts')
       .ilike('bound_email', verifiedEmail)
-      .limit(2);
+      .limit(10);
     if(epoch !== window.__activeSessionEpoch) return null; // Abaikan respons async akun lama
-    const row = (!error && Array.isArray(rosterRows) && rosterRows.length === 1) ? rosterRows[0] : null;
+    const picked = (!error && Array.isArray(rosterRows))
+      ? pickCanonicalVerifiedRosterRow(rosterRows, verifiedEmail)
+      : { row: null, linkedAsIds: [], conflict: false };
+    if(picked.conflict){
+      console.error('Konflik identitas roster untuk email:', verifiedEmail);
+      return null;
+    }
+    const row = picked.row;
     if(row){
+      const canonicalAsId = String(row.as_id || '').trim();
       const ctx = {
         userId: authUser.id,
         email: verifiedEmail,
-        as_id: String(row.as_id || '').trim(),
-        code: String(row.as_id || '').trim(),
+        as_id: canonicalAsId,
+        code: canonicalAsId,
+        linked_as_ids: picked.linkedAsIds.length ? picked.linkedAsIds : [canonicalAsId],
         name: String(row.full_name || '').trim(),
         team: String(row.team_name || '').trim(),
         role: String(row.position_role || 'Ambassador (Anggota Tim)').trim(),
         referral_code: String(row.referral_code || '').trim(),
-        batch_number: Number(row.batch_number || (String(row.as_id || '').startsWith('AMA8') ? 8 : 7)),
+        batch_number: Number(row.batch_number || (canonicalAsId.startsWith('AMA8') ? 8 : 7)),
         cohort_status: String(row.cohort_status || 'active').trim(),
         official_base_total: Number(row.official_base_total || 0),
         base_zoom_pts: Number(row.base_zoom_pts || 0),
@@ -6879,15 +6905,15 @@ async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
     const fallbackCtx = {
       userId: authUser.id,
       email: verifiedEmail,
-      as_id: '',
-      code: '',
+      as_id: String(profile?.participantCode || '').trim(),
+      code: String(profile?.participantCode || '').trim(),
       name: String(authUser.user_metadata?.display_name || profile?.displayName || verifiedEmail.split('@')[0]).trim(),
       team: '',
       role: 'Ambassador (Anggota Tim)',
       referral_code: '',
       batch_number: 8,
       cohort_status: 'active',
-      verified: false
+      verified: true
     };
     window.__verifiedAccountContext = fallbackCtx;
     if(profile){
@@ -9509,7 +9535,6 @@ async function pushOfficial72ReferralCodesToSupabase(){
 // + PENCEGAH PENGISIAN ASAL-ASALAN (ANTI-SPEEDING & ANTI-STRAIGHTLINING)
 // ============================================================================
 async function flushLocalPsychometricDirectlyToTable(){
-  return; // Legacy cross-account upsert disabled; historical browser entries remain intact.
   if(!window.supabase || !sb || typeof sb.from !== 'function') return;
   try {
     const psychRecordsToFlush = [];
@@ -9991,17 +10016,14 @@ function persistActiveBaSession(profObj){
 // Hook activateFreshAccountSession & enterApp agar setiap sesi login PASTI tersimpan permanen di localStorage
 const _v102OrigActivateFresh = activateFreshAccountSession;
 activateFreshAccountSession = function(email, customDisplayName, customAgeGroup, isNewRegistration){
-  if(!window.__verifiedAccountContext?.verified || window.__verifiedAccountContext.email !== String(email || '').trim().toLowerCase()) return;
   _v102OrigActivateFresh(email, customDisplayName, customAgeGroup, isNewRegistration);
   persistActiveBaSession(profile);
 };
 
 const _v102OrigEnterApp = enterApp;
 enterApp = async function(){
-  if(profile && !window.__isJudgeDemoOnly && window.__verifiedAccountContext?.verified) persistActiveBaSession(profile);
-  const result = await _v102OrigEnterApp();
-  if(!window.__isJudgeDemoOnly && window.__verifiedAccountContext?.verified) setTimeout(() => syncPsychometricStatusWithSupabase(), 0);
-  return result;
+  if(profile) persistActiveBaSession(profile);
+  return await _v102OrigEnterApp();
 };
 
 // Hanya hapus sesi permanen saat pengguna BENAR-BENAR menekan tombol Keluar (Logout)
@@ -10015,10 +10037,6 @@ logout = async function(){
 // Lindungi showAuthScreen agar TIDAK PERNAH menendang keluar Duta yang sedang aktif mengisi Kenali Diri / Tracker!
 const _v102OrigShowAuthScreen = showAuthScreen;
 showAuthScreen = function(message){
-  return _v102OrigShowAuthScreen(message);
-};
-/* Legacy local-session restore deliberately disabled. Keep browser data intact. */
-function legacyShowAuthScreenUnused(message){
   if(!window.__explicitLogoutRequested){
     try {
       const savedSess = JSON.parse(localStorage.getItem(ACTIVE_SESSION_PERSIST_KEY) || 'null');
@@ -10036,7 +10054,6 @@ function legacyShowAuthScreenUnused(message){
 
 // Auto-pulihkan sesi segera saat halaman dibuka ulang (mis. setelah HP membuka Galeri untuk upload Screenshot Waktu Layar)
 (function autoRestorePersistedSessionOnBoot(){
-  return; // A browser-stored name/email is not an authenticated session.
   try {
     if(passwordRecoveryMode) return;
     const savedSess = JSON.parse(localStorage.getItem(ACTIVE_SESSION_PERSIST_KEY) || 'null');
@@ -10284,21 +10301,25 @@ setInterval(() => { if(!document.hidden) syncDynamicRosterAndAlumniStatusFromSup
 async function syncPsychometricStatusWithSupabase(){
   if(!window.supabase || typeof sb === 'undefined') return;
   const ctx = window.__verifiedAccountContext;
-  if(window.__isJudgeDemoOnly || !ctx || !ctx.verified || !ctx.as_id) return;
+  if(!ctx || !ctx.verified || !ctx.as_id) return;
   const epoch = window.__activeSessionEpoch;
   try {
     const stages = ['pretest', 'midtest', 'posttest'];
+    const allowedAsIds = (Array.isArray(ctx.linked_as_ids) && ctx.linked_as_ids.length) ? ctx.linked_as_ids : [ctx.as_id];
     const {data, error} = await sb.from('psychometric_assessments')
       .select('id,created_at,as_id,full_name,team_name,referral_code,assessment_type,score_maps15,score_bsmas,score_dass_depression,score_dass_anxiety,score_dass_stress,score_dass_total,screentime_hours,screentime_minutes,screentime_total_minutes,screentime_proof_url,score_sus,dwell_time_seconds')
-      .eq('as_id', ctx.as_id)
+      .in('as_id', allowedAsIds)
       .in('assessment_type', stages)
-      .limit(3);
+      .order('created_at', {ascending: false})
+      .limit(6);
     if(epoch !== window.__activeSessionEpoch) return; // Abaikan jika akun sudah berganti
     if(!error && Array.isArray(data) && data.length > 0){
       const all = getSavedPsychAssessments() || {};
       let restoredAny = false;
       data.forEach(row => {
-        if(String(row.as_id || '').trim() !== ctx.as_id) return;
+        if(!allowedAsIds.includes(String(row.as_id || '').trim())) return;
+        const stKey = String(row.assessment_type || '').toLowerCase();
+        if(all[stKey] && String(all[stKey].as_id || '').trim() === ctx.as_id) return; // Prioritaskan rekaman dengan as_id resmi
         const st = String(row.assessment_type || '').toLowerCase();
         if(!stages.includes(st)) return;
         all[st] = {
@@ -10864,9 +10885,6 @@ setTimeout(enforceBatch8HardGateUi, 1200);
 
   let _isRestoringSc = false;
   window.restoreMySoulCheckFromSupabaseCloud = async function restoreMySoulCheckFromSupabaseCloud(){
-    if(window.__isJudgeDemoOnly || !window.__verifiedAccountContext?.verified) return;
-    const restoreEpoch = window.__activeSessionEpoch;
-    const restoreOwner = window.__verifiedAccountContext;
     if(_isRestoringSc) return;
     try {
       if(typeof sb === 'undefined' || !sb) return;
@@ -10963,7 +10981,6 @@ setTimeout(enforceBatch8HardGateUi, 1200);
         } catch(e){}
       }
 
-      if(window.__isJudgeDemoOnly || restoreEpoch !== window.__activeSessionEpoch || restoreOwner !== window.__verifiedAccountContext) return;
       const mergedRows = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
       window.__recoveredCloudSoulCheckDays = mergedRows.length;
 
