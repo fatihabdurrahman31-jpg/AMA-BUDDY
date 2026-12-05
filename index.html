@@ -8203,7 +8203,9 @@ computeSiakadAcademicRecord = function(studentObj){
 
   const targetNameNorm = normalizeBaStr(actualName);
   // V10.8 O(1) Pre-Indexed Cache: bangun indeks 1x saja per perubahan superformRecords (250x lebih cepat, bebas lag!)
-  if(!window.__sfIndexCache || window.__sfIndexCache.len !== (superformRecords ? superformRecords.length : 0) || window.__sfIndexCache.rosterLen !== (INITIAL_BATCH7_ROSTER ? INITIAL_BATCH7_ROSTER.length : 0)){
+  const _vIdxCtx = window.__verifiedAccountContext;
+  const _vIdxKey = (_vIdxCtx?.as_id || '') + '|' + ((_vIdxCtx?.linked_as_ids || []).join(','));
+  if(!window.__sfIndexCache || window.__sfIndexCache.len !== (superformRecords ? superformRecords.length : 0) || window.__sfIndexCache.rosterLen !== (INITIAL_BATCH7_ROSTER ? INITIAL_BATCH7_ROSTER.length : 0) || window.__sfIndexCache.vKey !== _vIdxKey){
     const byNormName = new Map();
     const directNameMap = new Map();
     const directCodeMap = new Map();
@@ -8216,6 +8218,16 @@ computeSiakadAcademicRecord = function(studentObj){
       if(b.referral_code) directRefMap.set(String(b.referral_code).trim().toUpperCase(), nn);
       if(b.email) directEmailMap.set(String(b.email).trim().toLowerCase(), nn);
     });
+    if(_vIdxCtx && _vIdxCtx.verified && _vIdxCtx.name){
+      const vnn = normalizeBaStr(_vIdxCtx.name);
+      if(vnn) directNameMap.set(vnn, vnn);
+      if(_vIdxCtx.as_id) directCodeMap.set(String(_vIdxCtx.as_id).trim().toUpperCase(), vnn);
+      (_vIdxCtx.linked_as_ids || []).forEach(lid => {
+        if(lid) directCodeMap.set(String(lid).trim().toUpperCase(), vnn);
+      });
+      if(_vIdxCtx.referral_code) directRefMap.set(String(_vIdxCtx.referral_code).trim().toUpperCase(), vnn);
+      if(_vIdxCtx.email) directEmailMap.set(String(_vIdxCtx.email).trim().toLowerCase(), vnn);
+    }
     if(typeof superformRecords !== 'undefined' && Array.isArray(superformRecords)){
       for(let i = 0; i < superformRecords.length; i++){
         const r = superformRecords[i];
@@ -8226,6 +8238,7 @@ computeSiakadAcademicRecord = function(studentObj){
           const em = r.extra_meta;
           if(em.as_id) owner = directCodeMap.get(String(em.as_id).trim().toUpperCase()) || null;
           if(!owner && em.referral_code) owner = directRefMap.get(String(em.referral_code).trim().toUpperCase()) || null;
+          if(!owner && em.verified_email) owner = directEmailMap.get(String(em.verified_email).trim().toLowerCase()) || null;
           if(!owner && em.email) owner = directEmailMap.get(String(em.email).trim().toLowerCase()) || null;
         }
         if(!owner && rn){
@@ -8239,7 +8252,7 @@ computeSiakadAcademicRecord = function(studentObj){
         }
       }
     }
-    window.__sfIndexCache = { len: superformRecords ? superformRecords.length : 0, rosterLen: INITIAL_BATCH7_ROSTER ? INITIAL_BATCH7_ROSTER.length : 0, byNormName };
+    window.__sfIndexCache = { len: superformRecords ? superformRecords.length : 0, rosterLen: INITIAL_BATCH7_ROSTER ? INITIAL_BATCH7_ROSTER.length : 0, vKey: _vIdxKey, byNormName };
   }
   const newReports = window.__sfIndexCache.byNormName.get(targetNameNorm) || [];
 
@@ -8742,27 +8755,41 @@ function renderOfficialBaIdentityBanner(){
     banner.style.cssText = 'background:linear-gradient(135deg,#faf5ff,#f3e8ff);border:1.5px solid #c4b5fd;border-radius:16px;padding:14px 16px;margin-bottom:16px;';
     trackerPage.insertBefore(banner, trackerPage.firstChild);
   }
-  const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = (profile?.displayName || '').trim();
-  const matched = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
-    ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
-    : matchOfficialBatch7Ambassador(rawName, cleanEmail);
+  if(window.__isDemoMode || window.__isJudgeDemoOnly){
+    banner.innerHTML = `<div style="font-size:12px;color:#4c1d95;font-weight:700;">Mode Simulasi · Data Contoh (Bukan Akun Duta Nyata)</div>`;
+    return;
+  }
+  const vCtxB = window.__verifiedAccountContext;
+  const cleanEmail = String(vCtxB?.email || profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
+  const rawName = (vCtxB?.name || profile?.displayName || '').trim();
+  const matched = (vCtxB && vCtxB.verified && vCtxB.as_id)
+    ? {
+        code: vCtxB.as_id, name: vCtxB.name, team: vCtxB.team,
+        referral_code: vCtxB.referral_code || 'BELUM-TERTAUT',
+        batch_number: Number(vCtxB.batch_number || 8),
+        base_zoom_pts: Number(vCtxB.base_zoom_pts || 0),
+        base_wajib_pts: 0, base_challenge_pts: 0, base_inisiatif_pts: 0
+      }
+    : ((cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
+      ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
+      : matchOfficialBatch7Ambassador(rawName, cleanEmail));
   const rec = getCurrentStudentProfileForSiakad();
 
   if(matched){
-    // SUDAH TERKUNCI: TIDAK ADA DROPDOWN GANTI NAMA!
+    const _bLabel = Number(matched.batch_number || rec.batch_number || 8);
+    const _detailLine = _bLabel >= 8
+      ? `AMA Batch ${_bLabel} · Laporan Tracker: <strong>+${rec.newAddedTotal || 0} Poin</strong> · Daily SoulCheck: <strong>+${rec.dailyCheckinPts || 0} Poin</strong> (${rec.emaDays || 0} hari)`
+      : `Poin Awal Spreadsheet: <strong>${rec.official_base_total} Poin</strong> (Zoom: ${matched.base_zoom_pts} · Wajib: ${matched.base_wajib_pts} · Challenge: ${matched.base_challenge_pts} · Inisiatif: ${matched.base_inisiatif_pts} · Dasar: 40) + Laporan Baru: <strong>+${rec.newAddedTotal} Poin</strong>`;
     banner.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
           <div style="font-size:11px;font-weight:800;color:#6d28d9;text-transform:uppercase;letter-spacing:0.4px;">
-            🔒 Akun &amp; Nama Duta Terkunci Permanen (${esc(cleanEmail || 'Sesi Aktif')})
+            🔒 Akun &amp; Nama Duta Terverifikasi Batch ${_bLabel} (${esc(cleanEmail || 'Sesi Aktif')})
           </div>
           <div style="font-size:14.5px;font-weight:800;color:#1e162b;margin-top:3px;">
             ${esc(matched.name)} <span style="color:#6d28d9;">(${esc(matched.referral_code)})</span> · Total Poin Resmi: <span style="background:#6d28d9;color:#fff;padding:2px 10px;border-radius:99px;font-size:12.5px;">${rec.totalTokens} Poin (Nilai ${rec.gradeLetter})</span>
           </div>
-          <div style="font-size:11.5px;color:#4c1d95;margin-top:4px;">
-            Poin Awal Spreadsheet: <strong>${rec.official_base_total} Poin</strong> (Zoom: ${matched.base_zoom_pts} · Wajib: ${matched.base_wajib_pts} · Challenge: ${matched.base_challenge_pts} · Inisiatif: ${matched.base_inisiatif_pts} · Dasar: 40) + Laporan Baru: <strong>+${rec.newAddedTotal} Poin</strong>
-          </div>
+          <div style="font-size:11.5px;color:#4c1d95;margin-top:4px;">${_detailLine}</div>
         </div>
       </div>
     `;
