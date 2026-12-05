@@ -2782,9 +2782,17 @@ async function hydrateFromSession(session){
     showAuthScreen();
     return;
   }
+  if(!session.user.email_confirmed_at){
+    await sb.auth.signOut().catch(()=>{});
+    if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
+    showAuthScreen('Email akunmu belum diverifikasi. Cek kotak masuk email lalu masuk kembali.');
+    return;
+  }
 
   authHydrating=true;
   try{
+    window.__activeSessionEpoch = (window.__activeSessionEpoch || 0) + 1;
+    const _hydrateEpoch = window.__activeSessionEpoch;
     const p=await withTimeout(
       getProfileForUserWithRetry(session.user),
       12000,
@@ -2792,7 +2800,31 @@ async function hydrateFromSession(session){
     );
 
     if(!p)throw new Error('Profil AMA-BUDDY belum tersedia.');
+    if(_hydrateEpoch !== window.__activeSessionEpoch) return;
     profile=p;
+
+    // V11.6: WAJIB muat identitas roster terverifikasi saat refresh / restore sesi!
+    if(typeof loadVerifiedAmbassadorIdentity === 'function'){
+      const _idCtx = await withTimeout(
+        loadVerifiedAmbassadorIdentity(session.user, _hydrateEpoch),
+        12000,
+        'Identitas roster Duta terlalu lama dimuat.'
+      );
+      if(_hydrateEpoch !== window.__activeSessionEpoch) return;
+      if(!_idCtx || _idCtx.error || !_idCtx.verified || !_idCtx.as_id){
+        await sb.auth.signOut().catch(()=>{});
+        if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
+        showAuthScreen(_idCtx?.reason || 'Identitas resmi Duta tidak ditemukan pada roster. Hubungi admin AMA-BUDDY.');
+        return;
+      }
+      profile.displayName = _idCtx.name || profile.displayName;
+      profile.participantCode = _idCtx.as_id || profile.participantCode;
+      profile.email = _idCtx.email || profile.email;
+      profile.teamName = _idCtx.team || profile.teamName;
+      profile.referralCode = _idCtx.referral_code || profile.referralCode;
+      profile.batchNumber = _idCtx.batch_number;
+      profile.cohortStatus = _idCtx.cohort_status;
+    }
 
     if(profile?.email)safeStorageSet(LAST_EMAIL_KEY,profile.email);
     await enterApp();
@@ -3400,9 +3432,25 @@ async function enterApp(){
   showAppScreen();
   if(profile && typeof syncAccountRegistrationToBackend === 'function') syncAccountRegistrationToBackend(profile);
 
+  const _vEnter = (!window.__isDemoMode && window.__verifiedAccountContext && window.__verifiedAccountContext.verified)
+    ? window.__verifiedAccountContext : null;
+  const _enterEpoch = window.__activeSessionEpoch;
+
   window.scrollTo(0,0);
-  $('#profileChip').textContent=profile?.participantCode||'AS';
-  $('#hello').textContent='Halo, '+(profile?.displayName||'teman')+'.';
+  $('#profileChip').textContent = _vEnter?.as_id || profile?.participantCode || 'AS';
+  $('#hello').textContent = 'Halo, ' + (_vEnter?.name || profile?.displayName || 'teman') + '.';
+
+  // V11.6: Segera sinkronkan identitas, kode referral, banner, dan opsi tracker begitu konteks terverifikasi siap
+  if(_vEnter){
+    try {
+      window.__sfIndexCache = null;
+      if(typeof populateBatch7AutocompleteAndReferral === 'function') populateBatch7AutocompleteAndReferral();
+      if(typeof renderOfficialBaIdentityBanner === 'function') renderOfficialBaIdentityBanner();
+      if(typeof applyBatch8TrackerOptionsIfNeeded === 'function') applyBatch8TrackerOptionsIfNeeded();
+      if(typeof renderAlumniPortalBadge === 'function') renderAlumniPortalBadge();
+      if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
+    } catch(e){}
+  }
 
   // Login UI must not fail just because dashboard or HealMind is slow.
   loadDashboard().catch(err=>{
@@ -3413,6 +3461,32 @@ async function enterApp(){
   loadCounselors().catch(err=>{
     console.warn('Counselor load:',err);
   });
+
+  // V11.6: Jalankan sinkronisasi penuh cloud SETELAH identitas terverifikasi siap (baik saat login baru maupun refresh!)
+  if(_vEnter){
+    (async () => {
+      try {
+        await Promise.allSettled([
+          typeof syncDynamicRosterAndAlumniStatusFromSupabase === 'function' ? syncDynamicRosterAndAlumniStatusFromSupabase() : Promise.resolve(),
+          typeof syncSuperFormFromSupabase === 'function' ? syncSuperFormFromSupabase() : Promise.resolve(),
+          typeof syncPsychometricStatusWithSupabase === 'function' ? syncPsychometricStatusWithSupabase() : Promise.resolve(),
+          typeof window.restoreMySoulCheckFromSupabaseCloud === 'function' ? window.restoreMySoulCheckFromSupabaseCloud() : Promise.resolve()
+        ]);
+        if(_enterEpoch !== window.__activeSessionEpoch || window.__isDemoMode) return;
+        window.__sfIndexCache = null;
+        if(typeof populateBatch7AutocompleteAndReferral === 'function') populateBatch7AutocompleteAndReferral();
+        if(typeof renderOfficialBaIdentityBanner === 'function') renderOfficialBaIdentityBanner();
+        if(typeof applyBatch8TrackerOptionsIfNeeded === 'function') applyBatch8TrackerOptionsIfNeeded();
+        if(typeof renderAlumniPortalBadge === 'function') renderAlumniPortalBadge();
+        if(typeof renderSuperFormTracker === 'function') renderSuperFormTracker();
+        if(typeof renderSiakadView === 'function') renderSiakadView();
+        if(typeof renderLiveCohortLeaderboard === 'function') renderLiveCohortLeaderboard();
+        if(typeof renderPsychometricModule === 'function') renderPsychometricModule();
+        if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
+        if(typeof renderDashboard === 'function') renderDashboard();
+      } catch(e){}
+    })();
+  }
 }
 function logoutLocal(){
   if(typeof window.__resetSessionIdentityState === 'function') window.__resetSessionIdentityState();
@@ -4486,9 +4560,11 @@ async function syncSuperFormFromSupabase(){
           dedupNew.push(item);
         });
         superformRecords = dedupNew.concat(INITIAL_BATCH7_SUPERFORM.slice().reverse());
+        window.__sfIndexCache = null;
       }
     } catch(e){}
   }
+  window.__sfIndexCache = null;
   renderSuperFormTracker();
   if(typeof renderLiveCohortLeaderboard === 'function') renderLiveCohortLeaderboard();
   if(typeof renderSiakadView === 'function') renderSiakadView();
@@ -7021,7 +7097,7 @@ async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
         name: String(row.full_name || '').trim(),
         team: String(row.team_name || '').trim(),
         role: String(row.position_role || 'Ambassador (Anggota Tim)').trim(),
-        referral_code: String(row.referral_code || '').trim(),
+        referral_code: String(row.referral_code || (Array.isArray(rosterRows) ? (rosterRows.find(x => x && String(x.referral_code || '').trim())?.referral_code || '') : '')).trim(),
         batch_number: Number(row.batch_number || (canonicalAsId.startsWith('AMA8') ? 8 : 7)),
         cohort_status: String(row.cohort_status || 'active').trim(),
         official_base_total: Number(row.official_base_total || 0),
@@ -8348,7 +8424,7 @@ getCurrentStudentProfileForSiakad = function(){
       profile.referralCode = vCtx.referral_code || profile.referralCode;
       profile.batchNumber = vCtx.batch_number;
     }
-    const realEmaDays = Number(dashboard?.activeDays || 0);
+    const realEmaDays = Math.max(Number(dashboard?.activeDays || 0), Number(window.__recoveredCloudSoulCheckDays || 0));
     return computeSiakadAcademicRecord({
       code: vCtx.as_id,
       as_id: vCtx.as_id,
@@ -10534,19 +10610,25 @@ async function syncPsychometricStatusWithSupabase(){
   const epoch = window.__activeSessionEpoch;
   try {
     const stages = ['pretest', 'midtest', 'posttest'];
-    const allowedAsIds = (Array.isArray(ctx.linked_as_ids) && ctx.linked_as_ids.length) ? ctx.linked_as_ids : [ctx.as_id];
+    const allowedAsIds = ((Array.isArray(ctx.linked_as_ids) && ctx.linked_as_ids.length) ? ctx.linked_as_ids : [ctx.as_id]).map(x => String(x || '').trim().toUpperCase());
+    const normCtxName = String(ctx.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // V11.6: RLS sudah membatasi SELECT hanya ke baris milik peserta ini (user_id / linked_as_ids), tarik semua stage lalu verifikasi kepemilikan di sisi klien
     const {data, error} = await sb.from('psychometric_assessments')
-      .select('id,created_at,as_id,full_name,team_name,referral_code,assessment_type,score_maps15,score_bsmas,score_dass_depression,score_dass_anxiety,score_dass_stress,score_dass_total,screentime_hours,screentime_minutes,screentime_total_minutes,screentime_proof_url,score_sus,dwell_time_seconds')
-      .in('as_id', allowedAsIds)
+      .select('id,user_id,created_at,as_id,full_name,team_name,referral_code,assessment_type,score_maps15,score_bsmas,score_dass_depression,score_dass_anxiety,score_dass_stress,score_dass_total,screentime_hours,screentime_minutes,screentime_total_minutes,screentime_proof_url,score_sus,dwell_time_seconds')
       .in('assessment_type', stages)
       .order('created_at', {ascending: false})
-      .limit(6);
+      .limit(12);
     if(epoch !== window.__activeSessionEpoch) return; // Abaikan jika akun sudah berganti
     if(!error && Array.isArray(data) && data.length > 0){
       const all = getSavedPsychAssessments() || {};
       let restoredAny = false;
       data.forEach(row => {
-        if(!allowedAsIds.includes(String(row.as_id || '').trim())) return;
+        const rAs = String(row.as_id || '').trim().toUpperCase();
+        const rNm = String(row.full_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const isOwner = (row.user_id && ctx.userId && row.user_id === ctx.userId)
+          || (rAs && allowedAsIds.includes(rAs))
+          || (normCtxName && rNm && (rNm === normCtxName || rNm.includes(normCtxName) || normCtxName.includes(rNm)));
+        if(!isOwner) return;
         const stKey = String(row.assessment_type || '').toLowerCase();
         if(all[stKey] && String(all[stKey].as_id || '').trim() === ctx.as_id) return; // Prioritaskan rekaman dengan as_id resmi
         const st = String(row.assessment_type || '').toLowerCase();
@@ -11060,24 +11142,32 @@ setTimeout(enforceBatch8HardGateUi, 1200);
   let _isRestoringSc = false;
   window.restoreMySoulCheckFromSupabaseCloud = async function restoreMySoulCheckFromSupabaseCloud(){
     if(_isRestoringSc) return;
+    if(window.__isDemoMode || window.__isJudgeDemoOnly) return;
+    const epoch = window.__activeSessionEpoch;
     try {
       if(typeof sb === 'undefined' || !sb) return;
       if(!profile && !document.body.classList.contains('app-authenticated')) return;
-      const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
-      const curEmail = String(profile?.email || '').trim().toLowerCase();
+      const vCtx = (window.__verifiedAccountContext && window.__verifiedAccountContext.verified) ? window.__verifiedAccountContext : null;
+      const curName = String(vCtx?.name || profile?.displayName || $('#sfFullName')?.value || '').trim();
+      const curEmail = String(vCtx?.email || profile?.email || '').trim().toLowerCase();
       if(!curName && !curEmail) return;
 
       _isRestoringSc = true;
-      const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
-      const targetName = matched ? matched.name : curName;
-      const targetCode = matched ? matched.code : String(profile?.participantCode || '');
-      const detUuid = (targetCode && typeof getDeterministicBaUuid === 'function') ? getDeterministicBaUuid(targetCode) : null;
-      const uuids = [...new Set([profile?.userId, detUuid].filter(u => u && /^[0-9a-f-]{36}$/i.test(String(u))))];
+      const matched = (!vCtx && typeof matchOfficialBatch7Ambassador === 'function') ? matchOfficialBatch7Ambassador(curName, curEmail) : null;
+      const targetName = vCtx ? vCtx.name : (matched ? matched.name : curName);
+      const targetCode = vCtx ? vCtx.as_id : (matched ? matched.code : String(profile?.participantCode || ''));
+      const allowedAsIds = (vCtx && Array.isArray(vCtx.linked_as_ids) && vCtx.linked_as_ids.length)
+        ? vCtx.linked_as_ids.map(x => String(x || '').trim().toUpperCase()).filter(Boolean)
+        : (targetCode ? [String(targetCode).trim().toUpperCase()] : []);
+      const detUuids = (typeof getDeterministicBaUuid === 'function')
+        ? allowedAsIds.map(cid => getDeterministicBaUuid(cid))
+        : [];
+      const uuids = [...new Set([vCtx?.userId, profile?.userId, ...detUuids].filter(u => u && /^[0-9a-f-]{36}$/i.test(String(u))))];
 
       const byDate = new Map();
 
       // 0. Masukkan dulu data lokal yang ada (non-simulasi) agar tidak pernah berkurang
-      if(Array.isArray(window.__demoRows)){
+      if(Array.isArray(window.__demoRows) && !window.__isDemoMode){
         window.__demoRows.forEach(r => {
           if(r && r.date && !String(r.checkinId || '').startsWith('sim-row-')){
             byDate.set(String(r.date).slice(0, 10), r);
@@ -11085,7 +11175,7 @@ setTimeout(enforceBatch8HardGateUi, 1200);
         });
       }
 
-      // 1. Tarik dari tabel `daily_checkins` (berdasarkan UUID akun maupun deterministic UUID)
+      // 1. Tarik dari tabel `daily_checkins` (berdasarkan UUID akun maupun deterministic UUID linked_as_ids)
       if(uuids.length){
         try {
           const { data: dcRows } = await sb
@@ -11094,6 +11184,7 @@ setTimeout(enforceBatch8HardGateUi, 1200);
             .in('user_id', uuids)
             .order('checkin_date', { ascending: true })
             .limit(100);
+          if(epoch !== window.__activeSessionEpoch) return;
           if(Array.isArray(dcRows)){
             dcRows.forEach(r => {
               const dt = String(r.checkin_date || r.created_at || '').slice(0, 10);
@@ -11119,19 +11210,28 @@ setTimeout(enforceBatch8HardGateUi, 1200);
         } catch(e){}
       }
 
-      // 2. Tarik juga dari `ama_superform_submissions` (log Daily SoulCheck berdasarkan nama resmi)
-      if(targetName){
+      // 2. V11.5d: Tarik juga dari `ama_superform_submissions` (RLS sudah memfilter milik akun ini via user_id, linked_as_ids, email)
+      if(targetName || allowedAsIds.length || curEmail){
         try {
           const { data: sfRows } = await sb
             .from('ama_superform_submissions')
-            .select('id,created_at,full_name,reflection_text,difficulty_rating,extra_meta')
-            .ilike('full_name', targetName)
+            .select('id,created_at,user_id,full_name,reflection_text,difficulty_rating,extra_meta')
             .ilike('report_category', '%Daily SoulCheck%')
             .order('created_at', { ascending: true })
-            .limit(100);
+            .limit(120);
+          if(epoch !== window.__activeSessionEpoch) return;
           if(Array.isArray(sfRows)){
+            const normTarget = targetName.toLowerCase().replace(/[^a-z0-9]/g, '');
             sfRows.forEach(r => {
               const meta = r.extra_meta || {};
+              const rAsId = String(meta.as_id || '').trim().toUpperCase();
+              const rEmail = String(meta.verified_email || meta.email || '').trim().toLowerCase();
+              const rNormName = String(r.full_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+              const isMine = (r.user_id && uuids.includes(r.user_id))
+                || (rAsId && allowedAsIds.includes(rAsId))
+                || (curEmail && rEmail && rEmail === curEmail)
+                || (normTarget && rNormName && (rNormName === normTarget || rNormName.includes(normTarget) || normTarget.includes(rNormName)));
+              if(!isMine) return;
               const dt = String(meta.local_date || r.created_at || '').slice(0, 10);
               if(!dt || byDate.has(dt)) return;
               byDate.set(dt, {
@@ -11155,11 +11255,12 @@ setTimeout(enforceBatch8HardGateUi, 1200);
         } catch(e){}
       }
 
+      if(epoch !== window.__activeSessionEpoch || window.__isDemoMode) return;
       const mergedRows = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
       window.__recoveredCloudSoulCheckDays = mergedRows.length;
 
       if(mergedRows.length > 0){
-        if(Array.isArray(window.__demoRows) || window.__isDemoMode){
+        if(Array.isArray(window.__demoRows) && !window.__isDemoMode){
           window.__demoRows = mergedRows;
         }
         if(typeof analyticsHistory !== 'undefined'){
