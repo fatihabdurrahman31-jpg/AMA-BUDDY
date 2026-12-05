@@ -2584,7 +2584,7 @@ const SUPABASE_URL = 'https://tbwomssmkbulagtiqjyc.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_a8uVSv4yWoGZi9dUZQL1-w_WfTdl5Hj';
 const API_URL = 'https://script.google.com/macros/s/AKfycbyQn8QmC9zeIKgJrOKUTNYDtM4HO86Bfb5DpfzOZRamZORC1-lcM3kl2HyIGa8AHsa-EQ/exec';
 const HEALMIND_URL = 'https://healmind-ivory.vercel.app/';
-const AWARESOUL_PRODUCTION_URL = 'https://aresoul.vercel.app/';
+const AWARESOUL_PRODUCTION_URL = (typeof location !== 'undefined' && /^https:\/\//.test(location.origin)) ? (location.origin + '/') : 'https://ama-buddy-awaremind.vercel.app/';
 
 let sb = (window.supabase && typeof window.supabase.createClient === 'function')
   ? window.supabase.createClient(
@@ -7608,7 +7608,7 @@ async function syncAccountRegistrationToBackend(profObj){
         }
       });
       if(!error) localStorage.setItem(regSyncKey, '1');
-      if(false) await false && sb.from('ama_ambassador_roster').upsert({
+      if(false) await sb.from('ama_ambassador_roster').upsert({
         user_id: null,
         as_id: asId,
         full_name: fullName,
@@ -9374,7 +9374,7 @@ async function upsertProfileAndRosterDirectlyToSupabase(profObj){
   } catch(e){}
 
   try {
-    if(false) await false && sb.from('ama_ambassador_roster').upsert({
+    if(false) await sb.from('ama_ambassador_roster').upsert({
       as_id: finalCode,
       full_name: finalName,
       team_name: finalTeam,
