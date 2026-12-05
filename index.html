@@ -1582,7 +1582,7 @@ a{overflow-wrap:anywhere}
 
         
         <div class="grid g3" style="gap:8px;margin-bottom:12px;">
-          <input type="search" id="lbSearchInput" placeholder="Cari nama dari 72+ Duta atau kode referral (misal: AMA7OXY)..." style="font-size:12px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;">
+          <input type="search" id="lbSearchInput" placeholder="Cari nama Duta atau kode referral (misal: AMA8END)..." style="font-size:12px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;">
           <select id="lbTeamFilter" style="font-size:12px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;">
             <option value="ALL">Semua Divisi (Seluruh 72+ Duta Aktif)</option>
             <option value="DOPAMINE">Dopamine Team (20 Duta)</option>
@@ -1717,7 +1717,7 @@ a{overflow-wrap:anywhere}
                 <option value="Masterclass &amp; InspireMind Talks Vol. 1">Masterclass &amp; InspireMind Talks Vol. 1</option>
                 <option value="Masterclass &amp; InspireMind Talks Vol. 2">Masterclass &amp; InspireMind Talks Vol. 2</option>
                 <option value="Grow &amp; Glow: Evaluasi &amp; Refleksi Duta">Grow &amp; Glow: Evaluasi &amp; Refleksi Duta</option>
-                <option value="Awarding &amp; Graduation Night AMA Batch 7">Awarding &amp; Graduation Night AMA Batch 7</option>
+                <option value="Awarding &amp; Graduation Night AMA">Awarding &amp; Graduation Night AMA</option>
                 <option value="__CUSTOM__">✏️ Lainnya (Ketik Nama Sesi Sendiri...)</option>
               </select>
               <input type="text" id="sfZoomSessionCustom" class="hidden" placeholder="Ketik nama sesi Zoom / event yang kamu ikuti..." style="margin-top:8px;">
@@ -2508,7 +2508,7 @@ a{overflow-wrap:anywhere}
           <div class="ba-avatar lg" id="profileModalAvatarPreview">DA</div>
           <div style="min-width:0;flex:1;">
             <strong style="font-size:15px;display:block;color:var(--ink);" id="profileModalNamePreview">Duta AwareMind</strong>
-            <span style="font-size:12px;color:var(--am-dark);font-weight:700;display:block;margin:2px 0 8px;" id="profileModalRefPreview">Kode Referral: AMA7DOP-DUTA</span>
+            <span style="font-size:12px;color:var(--am-dark);font-weight:700;display:block;margin:2px 0 8px;" id="profileModalRefPreview">Kode Referral: MEMUAT-KODE</span>
             <label for="profilePhotoInput" class="btn primary" style="display:inline-block;padding:7px 13px;font-size:11.5px;cursor:pointer;margin-right:6px;">Pilih Foto dari HP / Galeri</label>
             <button type="button" class="btn soft" id="removeProfilePhotoBtn" style="padding:7px 11px;font-size:11.5px;">Reset Foto</button>
             <input type="file" id="profilePhotoInput" accept="image/*" class="hidden">
@@ -2516,7 +2516,7 @@ a{overflow-wrap:anywhere}
         </div>
 
         <div class="field">
-          <label for="profileEditFullName">Nama Lengkap Duta (Pilih dari Daftar 72 Duta Batch 7 atau Ketik)</label>
+          <label for="profileEditFullName">Nama Lengkap Resmi Duta AMA</label>
           <input type="text" id="profileEditFullName" list="amaBatch7NamesList" placeholder="Ketik atau pilih namamu...">
         </div>
 
@@ -4396,20 +4396,22 @@ function renderSiakadView(){
     `;
   }
 
+  const _certBatchNum = Number(window.__verifiedAccountContext?.batch_number || (typeof getStudentBatchNumber === 'function' ? getStudentBatchNumber(rec) : 7));
+  const _certMinPass = _certBatchNum >= 8 ? 185 : 70;
   const verdictEl = $('#siakadPassVerdict');
   if(verdictEl){
     verdictEl.textContent = rec.isPassed
       ? `Status: LULUS RESMI — Nilai ${rec.gradeLetter} · ${rec.fullPredicate} (${rec.totalTokens} Poin)`
-      : `Status: Nilai ${rec.gradeLetter} (${rec.totalTokens} Poin) — ${rec.fullPredicate}. Kumpulkan minimal 70 Poin untuk lulus (Nilai C).`;
+      : `Status: Nilai ${rec.gradeLetter} (${rec.totalTokens} Poin) — ${rec.fullPredicate}. Kumpulkan minimal ${_certMinPass} Poin untuk lulus (Nilai C).`;
     verdictEl.style.color = rec.isPassed ? '#15803d' : '#be123c';
   }
 
-  $('#certNumber').textContent = `Nomor Registrasi Sertifikat: AMA7/2026/${rec.code}/AWAREMIND`;
+  $('#certNumber').textContent = `Nomor Registrasi Sertifikat: AMA${_certBatchNum}/2026/${rec.code}/AWAREMIND`;
   $('#certRecipName').textContent = rec.name;
   $('#certTierTitle').textContent = `NILAI ${rec.gradeLetter} — ${rec.fullPredicate.toUpperCase()}`;
   $('#certGpaVal').textContent = `Nilai ${rec.gradeLetter} (${rec.totalTokens} Poin)`;
   $('#certEmaVal').textContent = `${rec.emaDays} Hari Jurnal (${rec.karyaCount + rec.zoomCount} Laporan)`;
-  $('#certVerifyStamp').textContent = rec.isPassed ? `LULUS (${rec.gradeLetter} · ${rec.shortPredicate.toUpperCase()})` : 'BELUM MEMENUHI (<70 POIN)';
+  $('#certVerifyStamp').textContent = rec.isPassed ? `LULUS (${rec.gradeLetter} · ${rec.shortPredicate.toUpperCase()})` : `BELUM MEMENUHI (<${_certMinPass} POIN)`;
   $('#certVerifyStamp').style.color = rec.isPassed ? '#15803d' : '#be123c';
 }
 
@@ -8597,11 +8599,14 @@ renderSuperFormTracker = function(){
 // PENGUNCIAN IDENTITAS PERMANEN:
 // Begitu Duta memilih namanya dan login dengan emailnya, nama & divisi TERKUNCI PERMANEN (tidak bisa ganti/buka nama orang lain!)
 function enforceOfficialBaTrackerLock(){
-  const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = (profile?.displayName || localStorage.getItem('amabuddy_selected_ba_name_v73') || '').trim();
-  const matched = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
-    ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
-    : matchOfficialBatch7Ambassador(rawName, cleanEmail);
+  const vCtxS = window.__verifiedAccountContext;
+  const cleanEmail = String(vCtxS?.email || profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
+  const rawName = (vCtxS?.name || profile?.displayName || '').trim();
+  const matched = (vCtxS && vCtxS.verified && vCtxS.as_id)
+    ? { code: vCtxS.as_id, as_id: vCtxS.as_id, name: vCtxS.name, team: vCtxS.team, email: vCtxS.email, referral_code: vCtxS.referral_code, batch_number: vCtxS.batch_number }
+    : ((cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
+      ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
+      : matchOfficialBatch7Ambassador(rawName, cleanEmail));
 
   const nameInput = $('#sfFullName');
   const teamSelect = $('#sfTeam');
@@ -10224,83 +10229,96 @@ setTimeout(restorePsychDraftFromLocal, 450);
 // serta mengaktifkan Mode Alumni untuk Duta Batch 7 setelah kelulusan!
 // ============================================================================
 async function syncDynamicRosterAndAlumniStatusFromSupabase(){
+  if(window.__isDemoMode || window.__isJudgeDemoOnly) return;
   if(!window.supabase || typeof sb === 'undefined') return;
+  const vCtx = window.__verifiedAccountContext;
+  if(!vCtx || !vCtx.verified || !vCtx.email) return;
+  const epoch = window.__activeSessionEpoch;
   try {
-    const { data, error } = await sb.from('ama_ambassador_roster').select('as_id,full_name,team_name,position_role,referral_code,batch_number,cohort_status,bound_email,official_base_total,base_zoom_pts,base_wajib_pts,base_challenge_pts,base_inisiatif_pts,base_referral_pts,base_final_project_pts,base_cohort_pts').order('as_id', { ascending: true }).limit(500);
+    const { data, error } = await sb.from('ama_ambassador_roster')
+      .select('as_id,full_name,team_name,position_role,referral_code,batch_number,cohort_status,bound_email,official_base_total,base_zoom_pts,base_wajib_pts,base_challenge_pts,base_inisiatif_pts,base_referral_pts,base_final_project_pts,base_cohort_pts')
+      .ilike('bound_email', vCtx.email)
+      .limit(10);
+    if(epoch !== window.__activeSessionEpoch) return;
     if(error || !Array.isArray(data) || !data.length) return;
 
-    let addedOrChanged = false;
-    data.forEach(sr => {
-      const code = sr.as_id;
-      const name = String(sr.full_name || '').trim();
-      if(!code || !name || code === 'SYSTEM-MAINTENANCE') return;
-      const email = String(sr.bound_email || '').trim().toLowerCase();
-      const batchNum = Number(sr.batch_number || 7);
-      const status = String(sr.cohort_status || 'active').toLowerCase();
+    // V11.4: Gunakan pickCanonicalVerifiedRosterRow agar baris shadow AMA8-* (batch_number=7)
+    // TIDAK PERNAH menimpa batch_number=8 maupun referral_code resmi milik Duta Batch 8!
+    const picked = (typeof pickCanonicalVerifiedRosterRow === 'function')
+      ? pickCanonicalVerifiedRosterRow(data, vCtx.email)
+      : { row: data[0], linkedAsIds: [data[0]?.as_id].filter(Boolean), conflict: false };
+    if(picked.conflict || !picked.row) return;
+    const sr = picked.row;
+    const code = String(sr.as_id || '').trim();
+    const name = String(sr.full_name || '').trim();
+    if(!code || !name || code === 'SYSTEM-MAINTENANCE') return;
+    const email = String(sr.bound_email || vCtx.email || '').trim().toLowerCase();
+    const batchNum = Number(sr.batch_number || (code.startsWith('AMA8') ? 8 : 7));
+    const status = String(sr.cohort_status || 'active').toLowerCase();
+    const officialRef = String(sr.referral_code || vCtx.referral_code || '').trim();
 
-      const existing = INITIAL_BATCH7_ROSTER.find(r => r.code === code || normalizeBaStr(r.name) === normalizeBaStr(name));
-      if(existing){
-        if(existing.cohort_status !== status || Number(existing.batch_number || 7) !== batchNum){
-          existing.cohort_status = status;
-          existing.batch_number = batchNum;
-          addedOrChanged = true;
-        }
-        if(email && !OFFICIAL_BA_EMAIL_MAP[email]){
-          OFFICIAL_BA_EMAIL_MAP[email] = existing.name;
-          OFFICIAL_NAME_TO_EMAIL_MAP[normalizeBaStr(existing.name)] = email;
-          addedOrChanged = true;
-        }
-      } else {
-        const newObj = {
-          code: code,
-          name: name,
-          team: sr.team_name || 'DOPAMINE TEAM — Creative Storyteller',
-          role: sr.position_role || 'Ambassador (Anggota Tim)',
-          referral_code: sr.referral_code || ('AMA' + batchNum + '-' + name.split(/\s+/)[0].toUpperCase()),
-          cohort_status: status,
-          batch_number: batchNum,
-          zoom_count: 0, inisiatif_count: 0, wajib_count: 0, challenge_count: 0, captain_count: 0, total_reports: 0,
-          base_zoom_pts: Number(sr.base_zoom_pts || 0),
-          base_wajib_pts: Number(sr.base_wajib_pts || 0),
-          base_challenge_pts: Number(sr.base_challenge_pts || 0),
-          base_inisiatif_pts: Number(sr.base_inisiatif_pts || 0),
-          base_referral_pts: Number(sr.base_referral_pts || 0),
-          base_final_project_pts: Number(sr.base_final_project_pts || 0),
-          base_cohort_pts: Number(sr.base_cohort_pts || 0),
-          official_base_total: Number(sr.official_base_total || 0),
-          tracker_points: Number(sr.official_base_total || 0),
-          ema_days: 0,
-          email: email,
-          ba_uuid: getDeterministicBaUuid(code)
-        };
-        INITIAL_BATCH7_ROSTER.push(newObj);
-        if(email){
-          OFFICIAL_BA_EMAIL_MAP[email] = name;
-          OFFICIAL_NAME_TO_EMAIL_MAP[normalizeBaStr(name)] = email;
-        }
-        if(newObj.referral_code){
-          OFFICIAL_DOCX_REFERRAL_MAP[normalizeBaStr(name)] = newObj.referral_code;
-        }
-        addedOrChanged = true;
-      }
-    });
+    // Sinkronkan context terverifikasi & 1 baris roster kanonis
+    vCtx.as_id = code;
+    vCtx.code = code;
+    vCtx.name = name;
+    vCtx.team = String(sr.team_name || vCtx.team || '').trim();
+    vCtx.role = String(sr.position_role || vCtx.role || 'Ambassador (Anggota Tim)').trim();
+    vCtx.referral_code = officialRef;
+    vCtx.batch_number = batchNum;
+    vCtx.cohort_status = status;
+    if(picked.linkedAsIds && picked.linkedAsIds.length) vCtx.linked_as_ids = picked.linkedAsIds;
 
-    if(addedOrChanged){
-      siakadRoster = INITIAL_BATCH7_ROSTER.map(r => ({...r}));
-      if(typeof initAuthOfficialBaSelect === 'function') initAuthOfficialBaSelect();
-      if(typeof populateBatch7AutocompleteAndReferral === 'function') populateBatch7AutocompleteAndReferral();
-      if(typeof renderLiveCohortLeaderboard === 'function') renderLiveCohortLeaderboard();
-      if(typeof renderSuperFormTracker === 'function') renderSuperFormTracker();
-      if(typeof renderSiakadView === 'function') renderSiakadView();
-      renderAlumniPortalBadge();
+    const canonicalObj = {
+      code: code,
+      as_id: code,
+      name: name,
+      team: vCtx.team,
+      role: vCtx.role,
+      referral_code: officialRef,
+      cohort_status: status,
+      batch_number: batchNum,
+      zoom_count: 0, inisiatif_count: 0, wajib_count: 0, challenge_count: 0, captain_count: 0, total_reports: 0,
+      base_zoom_pts: Number(sr.base_zoom_pts || 0),
+      base_wajib_pts: Number(sr.base_wajib_pts || 0),
+      base_challenge_pts: Number(sr.base_challenge_pts || 0),
+      base_inisiatif_pts: Number(sr.base_inisiatif_pts || 0),
+      base_referral_pts: Number(sr.base_referral_pts || 0),
+      base_final_project_pts: Number(sr.base_final_project_pts || 0),
+      base_cohort_pts: Number(sr.base_cohort_pts || 0),
+      official_base_total: Number(sr.official_base_total || 0),
+      tracker_points: Number(sr.official_base_total || 0),
+      ema_days: 0,
+      email: email,
+      ba_uuid: getDeterministicBaUuid(code)
+    };
+
+    INITIAL_BATCH7_ROSTER.length = 0;
+    INITIAL_BATCH7_ROSTER.push(canonicalObj);
+    siakadRoster = [Object.assign({}, canonicalObj)];
+    if(email){
+      OFFICIAL_BA_EMAIL_MAP[email] = name;
+      OFFICIAL_NAME_TO_EMAIL_MAP[normalizeBaStr(name)] = email;
     }
+    if(officialRef){
+      OFFICIAL_DOCX_REFERRAL_MAP[normalizeBaStr(name)] = officialRef;
+    }
+
+    if(typeof enforceCleanBaIdentity === 'function') enforceCleanBaIdentity();
+    if(typeof populateBatch7AutocompleteAndReferral === 'function') populateBatch7AutocompleteAndReferral();
+    if(typeof renderLiveCohortLeaderboard === 'function') renderLiveCohortLeaderboard();
+    if(typeof renderSuperFormTracker === 'function') renderSuperFormTracker();
+    if(typeof renderSiakadView === 'function') renderSiakadView();
+    renderAlumniPortalBadge();
   } catch(e){}
 }
 
 function renderAlumniPortalBadge(){
   try {
     const rec = getCurrentStudentProfileForSiakad();
-    const matched = matchOfficialBatch7Ambassador(rec.name, '');
+    const vCtxA = window.__verifiedAccountContext;
+    const matched = (vCtxA && vCtxA.verified && vCtxA.as_id)
+      ? { batch_number: vCtxA.batch_number, cohort_status: vCtxA.cohort_status, name: vCtxA.name }
+      : matchOfficialBatch7Ambassador(rec.name, '');
     const st = String(matched?.cohort_status || '').toLowerCase();
     const isStoppedCutOff = (st === 'closed' || st === 'stopped');
     const isAlumniAny = (st === 'alumni' || st === 'alumni_pro');
@@ -10471,6 +10489,9 @@ function getStudentBatchNumber(studentObj){
 const _v105OrigEvaluateGrade = evaluateOfficialAmaGrade;
 evaluateOfficialAmaGrade = function(points, batchNum){
   let b = Number(batchNum || 0);
+  if(!b && window.__verifiedAccountContext?.batch_number){
+    b = Number(window.__verifiedAccountContext.batch_number);
+  }
   if(!b){
     try {
       const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
