@@ -5635,102 +5635,185 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
     ...computed
   };
 
-  savePsychAssessmentLocal(currentPsychStage, record);
-  if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
-
-  // Update Screen Time Pre/Post pada profil SIAKAD lokal bila relevan
-  const foundRoster = siakadRoster.find(x => x.name.toLowerCase() === record.full_name.toLowerCase());
-  if(foundRoster){
-    if(currentPsychStage === 'pretest') foundRoster.screen_time_pre = record.screentime_decimal_hours;
-    if(currentPsychStage === 'posttest') foundRoster.screen_time_post = record.screentime_decimal_hours;
+  // V11.5: Simpan asesmen secara terkonfirmasi (kirim user_id & as_id terverifikasi;
+  // tampilkan "Tersimpan" & buka gerbang HANYA setelah Supabase mengonfirmasi;
+  // jika jaringan gagal, pertahankan jawaban lokal dengan status "Belum tersinkron" + tombol Coba lagi;
+  // blokir penuh Supabase & Google Apps Script saat Mode Demo).
+  if(window.__isDemoMode || window.__isJudgeDemoOnly){
+    record._syncStatus = 'demo_local';
+    savePsychAssessmentLocal(currentPsychStage, record);
+    renderPsychometricModule();
+    renderSiakadView();
+    toast('Mode Simulasi: jawaban contoh hanya tersimpan lokal di browser ini (tidak dikirim ke server).');
+    return;
   }
 
-  // 1. Simpan ke Supabase: tulis langsung ke `ama_superform_submissions` (tabel yang sudah pasti aktif) & `psychometric_assessments`!
-  if(!window.__isDemoMode && !window.__isJudgeDemoOnly && window.supabase){
+  async function persistPsychRecordToCloud(recObj){
+    const _vPsy = window.__verifiedAccountContext;
+    if(!_vPsy || !_vPsy.verified || !_vPsy.as_id || !window.supabase || typeof sb === 'undefined'){
+      return { ok: false, error: 'Sesi Duta terverifikasi atau koneksi server tidak tersedia.' };
+    }
+    const canonicalAsId = _vPsy.as_id;
+    const canonicalUid = _vPsy.userId || profile?.userId || null;
+    const canonicalName = _vPsy.name || recObj.full_name;
+    const canonicalTeam = _vPsy.team || recObj.team_name;
+    const canonicalRef = _vPsy.referral_code || recObj.referral_code || null;
+    const stageType = String(recObj.assessment_type || 'pretest').toLowerCase();
+    const dedupeKey = `psych::${canonicalAsId.toLowerCase()}::${stageType}`;
+
+    recObj.user_id = canonicalUid;
+    recObj.as_id = canonicalAsId;
+    recObj.full_name = canonicalName;
+    recObj.team_name = canonicalTeam;
+    recObj.referral_code = canonicalRef;
+
     try {
-      const refCodeVal = (typeof populateBatch7AutocompleteAndReferral === 'function' ? populateBatch7AutocompleteAndReferral().refCode : '');
-      const _vPsy = window.__verifiedAccountContext;
-      await sb.from('ama_superform_submissions').insert({
-        user_id: _vPsy?.userId || profile?.userId || null,
-        submitted_at_raw: record.submitted_at,
-        team_name: _vPsy?.team || record.team_name,
-        full_name: _vPsy?.name || record.full_name,
-        position_role: $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
-        report_category: 'Asesmen Kapsul — ' + String(record.assessment_type || 'pretest').toUpperCase(),
-        activity_title: `Kapsul ${String(record.assessment_type||'pretest').toUpperCase()} · MAPS:${record.score_maps15} · BSMAS:${record.score_bsmas} · DASS:${record.score_dass_total} · Layar:${record.screentime_total_minutes}m`,
-        proof_link: record.screentime_proof_url || null,
-        reflection_text: `DASS(D:${record.score_dass_depression}, A:${record.score_dass_anxiety}, S:${record.score_dass_stress}) | Dwell:${record.dwell_time_seconds}s`,
-        difficulty_rating: record.assessment_type,
+      const { error: psychErr } = await sb.from('psychometric_assessments').upsert({
+        user_id: canonicalUid,
+        as_id: canonicalAsId,
+        full_name: canonicalName,
+        team_name: canonicalTeam,
+        referral_code: canonicalRef,
+        assessment_type: stageType,
+        item_responses: recObj.itemResponses,
+        score_maps15: recObj.score_maps15,
+        score_bsmas: recObj.score_bsmas,
+        score_dass_depression: recObj.score_dass_depression,
+        score_dass_anxiety: recObj.score_dass_anxiety,
+        score_dass_stress: recObj.score_dass_stress,
+        score_dass_total: recObj.score_dass_total,
+        screentime_hours: recObj.screentime_hours,
+        screentime_minutes: recObj.screentime_minutes,
+        screentime_total_minutes: recObj.screentime_total_minutes,
+        screentime_proof_url: recObj.screentime_proof_url || null,
+        score_sus: recObj.score_sus,
+        dwell_time_seconds: recObj.dwell_time_seconds
+      }, { onConflict: 'as_id,assessment_type' });
+      if(psychErr) return { ok: false, error: psychErr.message || 'Gagal menyimpan ke psychometric_assessments' };
+
+      // Mirror ke ama_superform_submissions dengan client_submission_key anti-duplikat
+      const { error: sfErr } = await sb.from('ama_superform_submissions').insert({
+        user_id: canonicalUid,
+        submitted_at_raw: recObj.submitted_at,
+        team_name: canonicalTeam,
+        full_name: canonicalName,
+        position_role: _vPsy.role || $('#sfRole')?.value || 'Ambassador (Anggota Tim)',
+        report_category: 'Asesmen Kapsul — ' + stageType.toUpperCase(),
+        activity_title: `Kapsul ${stageType.toUpperCase()} · MAPS:${recObj.score_maps15} · BSMAS:${recObj.score_bsmas} · DASS:${recObj.score_dass_total} · Layar:${recObj.screentime_total_minutes}m`,
+        proof_link: recObj.screentime_proof_url || null,
+        reflection_text: `DASS(D:${recObj.score_dass_depression}, A:${recObj.score_dass_anxiety}, S:${recObj.score_dass_stress}) | Dwell:${recObj.dwell_time_seconds}s`,
+        difficulty_rating: stageType,
         satisfaction_score: 5,
-        screen_time_hours: record.screentime_decimal_hours || null,
+        screen_time_hours: recObj.screentime_decimal_hours || null,
         points_awarded: 15,
         extra_meta: {
           is_psychometric: true,
-          as_id: record.as_id,
-          referral_code: refCodeVal,
-          assessment_type: record.assessment_type,
-          itemResponses: record.itemResponses,
-          score_maps15: record.score_maps15,
-          score_bsmas: record.score_bsmas,
-          score_dass_depression: record.score_dass_depression,
-          score_dass_anxiety: record.score_dass_anxiety,
-          score_dass_stress: record.score_dass_stress,
-          score_dass_total: record.score_dass_total,
-          screentime_hours: record.screentime_hours,
-          screentime_minutes: record.screentime_minutes,
-          screentime_total_minutes: record.screentime_total_minutes,
-          screentime_proof_url: record.screentime_proof_url || '',
-          score_sus: record.score_sus,
-          dwell_time_seconds: record.dwell_time_seconds
+          as_id: canonicalAsId,
+          email: _vPsy.email || '',
+          verified_email: _vPsy.email || '',
+          referral_code: canonicalRef,
+          client_submission_key: dedupeKey,
+          assessment_type: stageType,
+          itemResponses: recObj.itemResponses,
+          score_maps15: recObj.score_maps15,
+          score_bsmas: recObj.score_bsmas,
+          score_dass_depression: recObj.score_dass_depression,
+          score_dass_anxiety: recObj.score_dass_anxiety,
+          score_dass_stress: recObj.score_dass_stress,
+          score_dass_total: recObj.score_dass_total,
+          screentime_hours: recObj.screentime_hours,
+          screentime_minutes: recObj.screentime_minutes,
+          screentime_total_minutes: recObj.screentime_total_minutes,
+          screentime_proof_url: recObj.screentime_proof_url || '',
+          score_sus: recObj.score_sus,
+          dwell_time_seconds: recObj.dwell_time_seconds
         }
       });
-      triggerAppsScriptGetSync();
-    } catch(e){ console.warn('Psych universal insert error:', e); }
-    try {
-      await sb.from('psychometric_assessments').upsert({
-        user_id: null,
-        as_id: record.as_id,
-        full_name: record.full_name,
-        team_name: record.team_name,
-        referral_code: (typeof populateBatch7AutocompleteAndReferral === 'function' ? populateBatch7AutocompleteAndReferral().refCode : null),
-        assessment_type: record.assessment_type,
-        item_responses: record.itemResponses,
-        score_maps15: record.score_maps15,
-        score_bsmas: record.score_bsmas,
-        score_dass_depression: record.score_dass_depression,
-        score_dass_anxiety: record.score_dass_anxiety,
-        score_dass_stress: record.score_dass_stress,
-        score_dass_total: record.score_dass_total,
-        screentime_hours: record.screentime_hours,
-        screentime_minutes: record.screentime_minutes,
-        screentime_total_minutes: record.screentime_total_minutes,
-        screentime_proof_url: record.screentime_proof_url || null,
-        score_sus: record.score_sus,
-        dwell_time_seconds: record.dwell_time_seconds
-      }, {onConflict: 'as_id,assessment_type'});
-    } catch(_){}
+      if(sfErr && sfErr.code !== '23505'){
+        console.warn('Psych superform mirror warning:', sfErr.message);
+      }
+
+      // 2. Sinkronkan ke Google Spreadsheet (hanya setelah Supabase terkonfirmasi, bukan di mode demo)
+      try {
+        if(API_URL && API_URL.startsWith('http')){
+          fetch(API_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'submitPsychometricAssessment',
+              spreadsheetId: TARGET_SPREADSHEET_ID,
+              sheetName: 'Pre_Post_Test',
+              record: recObj
+            })
+          }).catch(()=>{});
+        }
+      } catch(e){}
+
+      return { ok: true };
+    } catch(e){
+      return { ok: false, error: e?.message || 'Koneksi jaringan terputus' };
+    }
   }
 
-  // 2. Sinkronkan ke Google Spreadsheet (Tab Pre_Post_Test & Rekap) via Apps Script Webhook
-  try {
-    if(API_URL && API_URL.startsWith('http')){
-      fetch(API_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          action: 'submitPsychometricAssessment',
-          spreadsheetId: TARGET_SPREADSHEET_ID,
-          sheetName: 'Pre_Post_Test',
-          record: record
-        })
-      }).catch(()=>{});
+  function renderPsychPendingSyncBanner(stageName, pendingRec, errMsg){
+    const host = document.getElementById('page-psych') || document.querySelector('#psychForm')?.parentElement;
+    if(!host) return;
+    let banner = document.getElementById('psychPendingSyncBanner');
+    if(!banner){
+      banner = document.createElement('div');
+      banner.id = 'psychPendingSyncBanner';
+      banner.style.cssText = 'margin:12px 0;padding:12px 14px;border-radius:12px;background:#fffbeb;border:1.5px solid #f59e0b;color:#92400e;font-size:12.5px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;';
+      host.prepend(banner);
     }
-  } catch(e){}
+    banner.innerHTML = `<div><strong>Belum tersinkron ke server:</strong> Jawaban ${esc(stageName.toUpperCase())} kamu tetap aman tersimpan di perangkat ini (${esc(errMsg || 'koneksi terputus')}).</div>
+      <button type="button" id="retryPsychSyncBtn" class="btn primary" style="padding:7px 14px;font-size:12px;">Coba lagi</button>`;
+    const retryBtn = document.getElementById('retryPsychSyncBtn');
+    if(retryBtn){
+      retryBtn.onclick = async () => {
+        retryBtn.disabled = true;
+        retryBtn.textContent = 'Mengirim ulang...';
+        const res = await persistPsychRecordToCloud(pendingRec);
+        if(res.ok){
+          pendingRec._syncStatus = 'synced';
+          savePsychAssessmentLocal(stageName, pendingRec);
+          banner.remove();
+          if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
+          renderPsychometricModule();
+          renderSiakadView();
+          toast(`Asesmen ${stageName.toUpperCase()} berhasil tersimpan di server!`);
+        } else {
+          retryBtn.disabled = false;
+          retryBtn.textContent = 'Coba lagi';
+          toast('Masih gagal tersinkron: ' + (res.error || 'periksa koneksi internet'));
+        }
+      };
+    }
+  }
 
-  renderPsychometricModule();
-  renderSiakadView();
-  toast(`Asesmen ${currentPsychStage.toUpperCase()} berhasil disimpan & dikunci!`);
+  // Simpan draft lokal terlebih dahulu agar jawaban tidak hilang jika jaringan putus,
+  // namun JANGAN tampilkan "Tersimpan" atau membuka gerbang sebelum Supabase mengonfirmasi!
+  record._syncStatus = 'pending_sync';
+  savePsychAssessmentLocal(currentPsychStage, record);
+
+  const cloudRes = await persistPsychRecordToCloud(record);
+  if(cloudRes.ok){
+    record._syncStatus = 'synced';
+    savePsychAssessmentLocal(currentPsychStage, record);
+    document.getElementById('psychPendingSyncBanner')?.remove();
+    const foundRoster = siakadRoster.find(x => x.name.toLowerCase() === record.full_name.toLowerCase());
+    if(foundRoster){
+      if(currentPsychStage === 'pretest') foundRoster.screen_time_pre = record.screentime_decimal_hours;
+      if(currentPsychStage === 'posttest') foundRoster.screen_time_post = record.screentime_decimal_hours;
+    }
+    if(typeof enforceBatch8HardGateUi === 'function') enforceBatch8HardGateUi();
+    renderPsychometricModule();
+    renderSiakadView();
+    toast(`Tersimpan! Asesmen ${currentPsychStage.toUpperCase()} berhasil dikonfirmasi oleh server.`);
+  } else {
+    renderPsychPendingSyncBanner(currentPsychStage, record, cloudRes.error);
+    toast('Belum tersinkron ke server. Jawabanmu aman di perangkat — klik "Coba lagi" saat jaringan tersambung.');
+  }
 });
 
 // Ekspor CSV Data Psikometri (37 Butir + Skor Subskala + Screen Time + SUS + Dwell Time)
@@ -9159,7 +9242,7 @@ $('#authForm')?.addEventListener('submit', e => {
     }
 
     try {
-      if(API_URL && API_URL.startsWith('http')){
+      if(!window.__isDemoMode && !window.__isJudgeDemoOnly && API_URL && API_URL.startsWith('http')){
         const sheetRow45 = build45ColumnSpreadsheetRow(newRecord);
         [LIVE_FORM_RESPONSE_SHEET_ID, LIVE_REKAP_POIN_SHEET_ID, TARGET_SPREADSHEET_ID].forEach(sid => {
           fetch(API_URL, {
@@ -9706,7 +9789,7 @@ async function flushLocalPsychometricDirectlyToTable(){
       if(localStorage.getItem(flushFlag)) continue;
 
       const _res = await sb.from('psychometric_assessments').upsert({
-        user_id: null,
+        user_id: window.__verifiedAccountContext?.userId || profile?.userId || null,
         as_id: cleanAsId,
         full_name: cleanName,
         team_name: cleanTeam,
