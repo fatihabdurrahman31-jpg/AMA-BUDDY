@@ -3432,6 +3432,7 @@ function logoutLocal(){
   analyticsHistory=[];
   try { localStorage.removeItem('amabuddy_selected_ba_name_v73'); localStorage.removeItem('amabuddy_active_user_display_name'); } catch(e){}
   if($('#sfFullName')) $('#sfFullName').value='';
+  if($('#sfCategory')) delete $('#sfCategory').dataset.batch8Applied;
   if($('#authPassword')) $('#authPassword').value='';
   if($('#regName')) $('#regName').value='';
   showAuthScreen();
@@ -5620,14 +5621,15 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
   const nowStr = new Date().toLocaleString('id-ID', {timeZone: 'Asia/Jakarta'});
   const recStudent = getCurrentStudentProfileForSiakad();
 
+  const _vPsychRec = window.__verifiedAccountContext;
   const record = {
     record_id: 'PSYCH-' + Date.now(),
     submitted_at: nowStr,
-    user_id: profile?.userId || null,
-    as_id: recStudent.code || profile?.participantCode || 'AMA7-001',
-    full_name: recStudent.name || profile?.displayName || 'Duta AMA Batch 7',
-    team_name: recStudent.team || 'DOPAMINE TEAM — Creative Storyteller',
-    referral_code: recStudent.referral_code || resolveOfficialReferralCode(recStudent.name, recStudent.team),
+    user_id: _vPsychRec?.userId || profile?.userId || null,
+    as_id: _vPsychRec?.as_id || recStudent.code || profile?.participantCode || '',
+    full_name: _vPsychRec?.name || recStudent.name || profile?.displayName || '',
+    team_name: _vPsychRec?.team || recStudent.team || '',
+    referral_code: _vPsychRec?.referral_code || recStudent.referral_code || resolveOfficialReferralCode(recStudent.name, recStudent.team),
     assessment_type: currentPsychStage,
     dwell_time_seconds: dwellSeconds,
     ...computed
@@ -5644,7 +5646,7 @@ $('#submitPsychometricBtn')?.addEventListener('click', async () => {
   }
 
   // 1. Simpan ke Supabase: tulis langsung ke `ama_superform_submissions` (tabel yang sudah pasti aktif) & `psychometric_assessments`!
-  if(window.supabase){
+  if(!window.__isDemoMode && !window.__isJudgeDemoOnly && window.supabase){
     try {
       const refCodeVal = (typeof populateBatch7AutocompleteAndReferral === 'function' ? populateBatch7AutocompleteAndReferral().refCode : '');
       const _vPsy = window.__verifiedAccountContext;
@@ -7069,7 +7071,8 @@ getProfileForUser = async function(user){
     const disp = meta.display_name || (user.email ? user.email.split('@')[0] : 'Duta AwareMind');
     const age = meta.age_group || '18–25 tahun';
     try {
-      const {data} = await sb.from('profiles').upsert({
+      if(window.__isDemoMode || window.__isJudgeDemoOnly) return null;
+    const {data} = await sb.from('profiles').upsert({
         id: user.id,
         participant_code: code,
         display_name: disp,
@@ -7133,7 +7136,7 @@ saveAvatarForAmbassador = function(nameStr, dataUrl, colorHex, bioStr){
     const matched = (typeof matchOfficialBatch7Ambassador === 'function') ? matchOfficialBatch7Ambassador(nameStr, profile?.email || '') : null;
     const refCode = matched ? matched.referral_code : resolveOfficialReferralCode(nameStr, $('#sfTeam')?.value || '');
     const realAsId = matched ? matched.code : (profile?.participantCode || ('AMA-' + refCode));
-    sb.from('ama_ambassador_roster').upsert({
+    false && sb.from('ama_ambassador_roster').upsert({
       as_id: realAsId,
       full_name: matched ? matched.name : nameStr,
       team_name: matched ? matched.team : ($('#sfTeam')?.value || 'DOPAMINE TEAM — Creative Storyteller'),
@@ -7605,7 +7608,7 @@ async function syncAccountRegistrationToBackend(profObj){
         }
       });
       if(!error) localStorage.setItem(regSyncKey, '1');
-      await sb.from('ama_ambassador_roster').upsert({
+      if(false) await false && sb.from('ama_ambassador_roster').upsert({
         user_id: null,
         as_id: asId,
         full_name: fullName,
@@ -8268,7 +8271,7 @@ getCurrentStudentProfileForSiakad = function(){
   }
 
   const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = (profile?.displayName || localStorage.getItem('amabuddy_selected_ba_name_v73') || $('#sfFullName')?.value || '').trim();
+  const rawName = (profile?.displayName || $('#sfFullName')?.value || '').trim();
 
   // Jika email sudah dikunci ke suatu nama Duta, selalu gunakan nama Duta yang terikat ke email tersebut!
   let matched = null;
@@ -8657,7 +8660,7 @@ function renderOfficialBaIdentityBanner(){
     trackerPage.insertBefore(banner, trackerPage.firstChild);
   }
   const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = (profile?.displayName || localStorage.getItem('amabuddy_selected_ba_name_v73') || '').trim();
+  const rawName = (profile?.displayName || '').trim();
   const matched = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
     ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
     : matchOfficialBatch7Ambassador(rawName, cleanEmail);
@@ -9317,7 +9320,7 @@ setTimeout(() => {
   renderSiakadView();
   pullOvernightDataFromSupabaseAndBridgeToSheet(false);
 }, 250);
-setInterval(() => { if(!document.hidden) syncSuperFormFromSupabase(); }, 180000);
+setInterval(() => { if(!document.hidden && !window.__isDemoMode && document.body.classList.contains('app-authenticated')) syncSuperFormFromSupabase(); }, 180000);
 
 
 
@@ -9340,6 +9343,7 @@ function getDeterministicBaUuid(asCodeOrName){
 }
 
 async function upsertProfileAndRosterDirectlyToSupabase(profObj){
+  if(window.__isDemoMode || window.__isJudgeDemoOnly) return;
   if(!window.supabase || !sb || typeof sb.from !== 'function') return;
   const cleanEmail = String(profObj?.email || profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
   const rawName = String(profObj?.displayName || profile?.displayName || '').trim();
@@ -9370,7 +9374,7 @@ async function upsertProfileAndRosterDirectlyToSupabase(profObj){
   } catch(e){}
 
   try {
-    await sb.from('ama_ambassador_roster').upsert({
+    if(false) await false && sb.from('ama_ambassador_roster').upsert({
       as_id: finalCode,
       full_name: finalName,
       team_name: finalTeam,
@@ -9404,6 +9408,7 @@ syncDailySoulCheckToSpreadsheet = async function(payload, quickScreenTimeHours){
     });
 
     const sc = scoreNow();
+    if(window.__isDemoMode || window.__isJudgeDemoOnly) return;
     await sb.from('daily_checkins').upsert({
       user_id: targetUuid,
       checkin_date: payload.date || today(),
@@ -9448,6 +9453,7 @@ async function flushLocalProfilesAndCheckinsToSupabaseTables(){
           if(String(chk.checkinId || '').startsWith('sim-row-')) continue;
           const flushKey = 'amabuddy_dc_table_flushed_v92_' + code + '_' + chk.date;
           if(localStorage.getItem(flushKey)) continue;
+          if(window.__isDemoMode || window.__isJudgeDemoOnly) continue;
           const {error} = await sb.from('daily_checkins').upsert({
             user_id: uid,
             checkin_date: chk.date || today(),
@@ -9870,7 +9876,7 @@ renderOfficialBaIdentityBanner = function(){
   const banner = $('#officialBaPointLockBanner');
   if(!banner) return;
   const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = (profile?.displayName || localStorage.getItem('amabuddy_selected_ba_name_v73') || '').trim();
+  const rawName = (profile?.displayName || '').trim();
   const matched = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
     ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
     : matchOfficialBatch7Ambassador(rawName, cleanEmail);
@@ -9892,7 +9898,7 @@ renderSiakadView = function(){
   const siakadPage = $('#page-siakad');
   if(!siakadPage) return;
   const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
-  const rawName = (profile?.displayName || localStorage.getItem('amabuddy_selected_ba_name_v73') || '').trim();
+  const rawName = (profile?.displayName || '').trim();
   const matched = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
     ? matchOfficialBatch7Ambassador(OFFICIAL_BA_EMAIL_MAP[cleanEmail], '')
     : matchOfficialBatch7Ambassador(rawName, cleanEmail);
@@ -10406,7 +10412,7 @@ function renderAlumniPortalBadge(){
 
 setTimeout(syncDynamicRosterAndAlumniStatusFromSupabase, 350);
 setTimeout(renderAlumniPortalBadge, 900);
-setInterval(() => { if(!document.hidden) syncDynamicRosterAndAlumniStatusFromSupabase(); }, 300000);
+setInterval(() => { if(!document.hidden && !window.__isDemoMode && document.body.classList.contains('app-authenticated')) syncDynamicRosterAndAlumniStatusFromSupabase(); }, 300000);
 
 
 // V11.0 READ-ONLY VERIFIED PSYCHOMETRIC RESTORE (PRE-TEST, MID-TEST, POST-TEST)
@@ -10556,9 +10562,15 @@ computeSiakadAcademicRecord = function(studentObj){
 
 function applyBatch8TrackerOptionsIfNeeded(){
   try {
-    const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
-    const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, profile?.email || '') : null;
-    if(getStudentBatchNumber(matched) < 8) return;
+    const vCtxOpt = window.__verifiedAccountContext;
+    const bNumOpt = (vCtxOpt && vCtxOpt.verified && vCtxOpt.batch_number)
+      ? Number(vCtxOpt.batch_number)
+      : (() => {
+          const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
+          const matched = typeof matchOfficialBatch7Ambassador === 'function' ? matchOfficialBatch7Ambassador(curName, profile?.email || '') : null;
+          return getStudentBatchNumber(matched);
+        })();
+    if(bNumOpt < 8) return;
     const sel = document.getElementById('sfCategory');
     if(!sel || sel.dataset.batch8Applied === '1') return;
     sel.dataset.batch8Applied = '1';
