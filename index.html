@@ -5279,6 +5279,11 @@ function getPsychStorageKey(){
 
 function isBatch7PostTestOpenOverride(){
   try {
+    const vCtx = window.__verifiedAccountContext;
+    if(vCtx && vCtx.verified){
+      const bV = Number(vCtx.batch_number || (String(vCtx.as_id || '').startsWith('AMA8') ? 8 : 7));
+      return bV === 7;
+    }
     const curName = String(profile?.displayName || $('#sfFullName')?.value || '').trim();
     const curEmail = String(profile?.email || '').trim().toLowerCase();
     if(!curName && !curEmail) return false;
@@ -7183,7 +7188,7 @@ function isOfficial72BaName(nameStr){
 }
 
 window.__activeSessionEpoch = window.__activeSessionEpoch || 0;
-window.__AMABUDDY_BUILD_VERSION = 'V11.8b';
+window.__AMABUDDY_BUILD_VERSION = 'V11.8c';
 window.__verifiedAccountContext = window.__verifiedAccountContext || null;
 
 // V11.1: Pemilihan deterministik 1 baris roster resmi terverifikasi (selaras 100% dengan ama_private.participant() di SQL)
@@ -11573,7 +11578,7 @@ setTimeout(enforceBatch8HardGateUi, 1200);
           psychView.prepend(b7Banner);
         }
         // Jika sudah isi Pre-Test dan belum klik tahap lain, arahkan default ke Babak 3 (Post-Test)
-        if(saved.pretest && !window.__b7AutoSwitchedToPost && typeof switchPsychStage === 'function'){
+        if(!window.__b7AutoSwitchedToPost && typeof switchPsychStage === 'function'){
           window.__b7AutoSwitchedToPost = true;
           switchPsychStage('posttest');
         }
