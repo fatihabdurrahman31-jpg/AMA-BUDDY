@@ -3480,6 +3480,13 @@ async function enterApp(){
                   }
                 }
               }).catch(()=>{})
+            : Promise.resolve(),
+          (typeof sb !== 'undefined' && sb && typeof sb.rpc === 'function')
+            ? sb.rpc('get_cohort_leaderboard_safe').then(({data, error}) => {
+                if(!error && data && data.ok && Array.isArray(data.members) && _enterEpoch === window.__activeSessionEpoch){
+                  window.__safeCohortLeaderboard = data;
+                }
+              }).catch(()=>{})
             : Promise.resolve()
         ]);
         if(_enterEpoch !== window.__activeSessionEpoch || window.__isDemoMode) return;
@@ -3504,6 +3511,8 @@ function logoutLocal(){
   window.__isDemoMode=false;
   window.__isJudgeDemoOnly=false;
   window.__demoRows=[];
+  window.__safeCohortLeaderboard=null;
+  window.__officialServerRecap=null;
   try {
     const u = new URL(window.location.href);
     if(u.searchParams.has('demo')){
@@ -3627,8 +3636,17 @@ async function loadDashboard(){
 }
 function renderDashboard(){
   if(!dashboard)return;
-  const v=dashboard.validityDays||0;
-  $('#validityMetric').textContent=v+'/15';$('#sideValidity').textContent=v+' / 15 hari';$('#streakMetric').textContent=dashboard.streak||0;$('#journalMetric').textContent=dashboard.totalJournal||0;$('#scoreMetric').textContent=dashboard.latest?dashboard.latest.wellbeingScore:'-';
+  const _cloudScDays = (!window.__isDemoMode && !window.__isJudgeDemoOnly)
+    ? Math.max(
+        Number(window.__recoveredCloudSoulCheckDays || 0),
+        Number(window.__officialServerRecap?.soulcheck_total_days || 0),
+        Number(window.__officialServerRecap?.soulcheck_points_days || 0)
+      )
+    : 0;
+  const v = Math.max(Number(dashboard.validityDays || 0), _cloudScDays);
+  const _dispStreak = Math.max(Number(dashboard.streak || 0), _cloudScDays > 0 ? 1 : 0);
+  const _dispJournal = Math.max(Number(dashboard.totalJournal || 0), _cloudScDays);
+  $('#validityMetric').textContent=v+'/15';$('#sideValidity').textContent=v+' / 15 hari';$('#streakMetric').textContent=_dispStreak;$('#journalMetric').textContent=_dispJournal;$('#scoreMetric').textContent=dashboard.latest?dashboard.latest.wellbeingScore:'-';
   $('#validityBar').style.width=Math.min(100,v/15*100)+'%';$('#validityCopy').textContent=v>=15?'Target 15 hari sudah tercapai.':(15-v)+' hari lagi untuk melengkapi target validitas data.';
   $('#dayGrid').innerHTML=Array.from({length:15},(_,i)=>`<div class="day ${i<v?'done':''}">${i+1}</div>`).join('');
   if(dashboard.latest){$('#lastMood').textContent=dashboard.latest.mood+' · '+dashboard.latest.wellbeingScore+'/100';$('#lastDiary').textContent=dashboard.latest.diary||'Tidak ada catatan diary hari ini.'}
@@ -4647,14 +4665,31 @@ function renderSuperFormTracker(){
     'ENDORPHIN': { label: 'Endorphin Team (Resilient Action)', count: 0, points: 0, color: '#b85d79' }
   };
 
-  superformRecords.forEach(r => {
-    const t = String(r.team_name || '').toUpperCase();
-    const pts = Number(r.points_awarded || 15);
-    if(t.includes('DOPAMINE')) { teamStats.DOPAMINE.count++; teamStats.DOPAMINE.points += pts; }
-    else if(t.includes('SEROTONIN')) { teamStats.SEROTONIN.count++; teamStats.SEROTONIN.points += pts; }
-    else if(t.includes('OXYTOCIN')) { teamStats.OXYTOCIN.count++; teamStats.OXYTOCIN.points += pts; }
-    else if(t.includes('ENDORPHIN')) { teamStats.ENDORPHIN.count++; teamStats.ENDORPHIN.points += pts; }
-  });
+  const _safeLbTeam = (!window.__isDemoMode && window.__safeCohortLeaderboard && Array.isArray(window.__safeCohortLeaderboard.members) && window.__safeCohortLeaderboard.members.length > 0)
+    ? window.__safeCohortLeaderboard : null;
+  if(_safeLbTeam){
+    if(totalCohortEl && Number(_safeLbTeam.total_reports || 0) > 0){
+      totalCohortEl.textContent = String(_safeLbTeam.total_reports);
+    }
+    _safeLbTeam.members.forEach(m => {
+      const t = String(m.team_name || '').toUpperCase();
+      const cnt = Number(m.tracker_reports_count || 0);
+      const pts = Number(m.total_points || 0);
+      if(t.includes('DOPAMINE')) { teamStats.DOPAMINE.count += cnt; teamStats.DOPAMINE.points += pts; }
+      else if(t.includes('SEROTONIN')) { teamStats.SEROTONIN.count += cnt; teamStats.SEROTONIN.points += pts; }
+      else if(t.includes('OXYTOCIN')) { teamStats.OXYTOCIN.count += cnt; teamStats.OXYTOCIN.points += pts; }
+      else if(t.includes('ENDORPHIN')) { teamStats.ENDORPHIN.count += cnt; teamStats.ENDORPHIN.points += pts; }
+    });
+  } else {
+    superformRecords.forEach(r => {
+      const t = String(r.team_name || '').toUpperCase();
+      const pts = Number(r.points_awarded || 15);
+      if(t.includes('DOPAMINE')) { teamStats.DOPAMINE.count++; teamStats.DOPAMINE.points += pts; }
+      else if(t.includes('SEROTONIN')) { teamStats.SEROTONIN.count++; teamStats.SEROTONIN.points += pts; }
+      else if(t.includes('OXYTOCIN')) { teamStats.OXYTOCIN.count++; teamStats.OXYTOCIN.points += pts; }
+      else if(t.includes('ENDORPHIN')) { teamStats.ENDORPHIN.count++; teamStats.ENDORPHIN.points += pts; }
+    });
+  }
 
   const sortedTeams = Object.values(teamStats).sort((a,b) => b.points - a.points);
   const maxPts = Math.max(...sortedTeams.map(x => x.points), 1);
@@ -7148,7 +7183,7 @@ function isOfficial72BaName(nameStr){
 }
 
 window.__activeSessionEpoch = window.__activeSessionEpoch || 0;
-window.__AMABUDDY_BUILD_VERSION = 'V11.7';
+window.__AMABUDDY_BUILD_VERSION = 'V11.8b';
 window.__verifiedAccountContext = window.__verifiedAccountContext || null;
 
 // V11.1: Pemilihan deterministik 1 baris roster resmi terverifikasi (selaras 100% dengan ama_private.participant() di SQL)
@@ -8557,7 +8592,7 @@ getCurrentStudentProfileForSiakad = function(){
       profile.referralCode = vCtx.referral_code || profile.referralCode;
       profile.batchNumber = vCtx.batch_number;
     }
-    const realEmaDays = Math.max(Number(dashboard?.activeDays || 0), Number(window.__recoveredCloudSoulCheckDays || 0));
+    const realEmaDays = Math.max(Number(dashboard?.activeDays || 0), Number(window.__recoveredCloudSoulCheckDays || 0), Number(window.__officialServerRecap?.soulcheck_points_days || 0));
     return computeSiakadAcademicRecord({
       code: vCtx.as_id,
       as_id: vCtx.as_id,
@@ -8654,12 +8689,38 @@ renderLiveCohortLeaderboard = function(){
   const todayDateIso = today();
   const todayFilledSoulCheck = !!(dashboard && dashboard.latest && dashboard.latest.date === todayDateIso);
 
-  // Bangun daftar murni 72 Duta Resmi (tanpa tambahan baris liar dari superformRecords!)
-  const allAmbassadors = INITIAL_BATCH7_ROSTER.map(r => {
-    const rec = computeSiakadAcademicRecord(r);
-    rec.is_me = (normalizeBaStr(rec.name) === myKey);
-    return rec;
-  });
+  // V11.8: Gunakan RPC Papan Peringkat Aman (seluruh Duta 1 angkatan, ZERO PII) jika tersedia
+  const _safeLb = (!window.__isDemoMode && window.__safeCohortLeaderboard && Array.isArray(window.__safeCohortLeaderboard.members) && window.__safeCohortLeaderboard.members.length > 0)
+    ? window.__safeCohortLeaderboard : null;
+  const _lbBatchNum = Number(_safeLb?.batch_number || window.__verifiedAccountContext?.batch_number || 8);
+  const allAmbassadors = _safeLb
+    ? _safeLb.members.map((m, idx) => {
+        const isMe = (normalizeBaStr(m.full_name) === myKey);
+        const totalPts = isMe ? Math.max(Number(m.total_points || 0), Number(myRec.totalTokens || 0)) : Number(m.total_points || 0);
+        const g = evaluateOfficialAmaGrade(totalPts, _lbBatchNum);
+        const scDays = isMe ? Math.max(Number(m.soulcheck_days || 0), Number(myRec.emaDays || 0)) : Number(m.soulcheck_days || 0);
+        return {
+          code: isMe ? myRec.code : `B${_lbBatchNum}-${idx + 1}`,
+          name: m.full_name,
+          team: m.team_name || 'DOPAMINE TEAM — Creative Storyteller',
+          referral_code: isMe ? myRec.referral_code : (m.team_name || '').split('—')[0].trim(),
+          emaDays: scDays,
+          zoomCount: 0,
+          wajibCount: Number(m.tracker_reports_count || 0),
+          challengeCount: 0,
+          inisiatifCount: 0,
+          karyaCount: Number(m.tracker_reports_count || 0),
+          totalTokens: totalPts,
+          gradeLetter: g.gradeLetter,
+          shortPredicate: g.shortPredicate,
+          is_me: isMe
+        };
+      })
+    : INITIAL_BATCH7_ROSTER.map(r => {
+        const rec = computeSiakadAcademicRecord(r);
+        rec.is_me = (normalizeBaStr(rec.name) === myKey);
+        return rec;
+      });
 
   // Hitung siapa saja dari 72 Duta yang aktif mengisi baru-baru ini
   const recentSubmissions = superformRecords.filter(r => r.is_mine || Number(r.row_id) >= 295);
@@ -8696,7 +8757,7 @@ renderLiveCohortLeaderboard = function(){
 
   const todayActiveList = Array.from(activeTodayNames.values());
   if(pillEl){
-    pillEl.textContent = `Keaktifan Terkini: ${todayActiveList.length} dari 72 Duta Resmi`;
+    pillEl.textContent = `Papan Peringkat Aktif: ${allAmbassadors.length} Duta Resmi Batch ${_lbBatchNum}`;
   }
 
   tickerEl.innerHTML = todayActiveList.map(item => `
@@ -8756,7 +8817,7 @@ renderLiveCohortLeaderboard = function(){
   });
 
   if(countLabel){
-    countLabel.textContent = `Menampilkan ${visibleList.length} dari 72 Duta Resmi`;
+    countLabel.textContent = `Menampilkan ${visibleList.length} dari ${allAmbassadors.length} Duta Resmi Batch ${_lbBatchNum}`;
   }
 
   boxEl.innerHTML = visibleList.map(d => {
