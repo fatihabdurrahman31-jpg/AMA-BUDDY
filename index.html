@@ -8416,6 +8416,7 @@ function isNewSubmissionAfterBaseline(r){
   return true;
 }
 
+function isBatch8OnboardingReport(cat,title){return /zoom|sesi tambahan|event publik|onboarding/i.test(String(cat||''))&&/onboard/i.test(String(title||''));}
 function getOfficialCategoryPoints(catStr, extraMeta){
   const c = String(catStr || '').toLowerCase();
   if(c.includes('zoom')) return 15;
@@ -8507,7 +8508,9 @@ computeSiakadAcademicRecord = function(studentObj){
 
   let addZoomPts = 0, addWajibPts = 0, addChalPts = 0, addInisPts = 0, addRefPts = 0, addFpPts = 0;
   const seenReportKeys = new Set();
+  const batch8Record=Number(baseObj.batch_number||studentObj.batch_number||(/^AMA8-/i.test(actualCode)?8:7))===8;let onboardingCounted=false;
   newReports.forEach(r => {
+    if(batch8Record&&isBatch8OnboardingReport(r.report_category,r.activity_title)){if(onboardingCounted||r.extra_meta?.status==='rejected'||String(r.extra_meta?.annulled)==='true')return;onboardingCounted=true;addZoomPts+=15;return;}
     const dedupKey = `${String(r.submitted_at||r.submitted_at_raw||'').trim().slice(0,16)}|${String(r.report_category||'').trim().toLowerCase()}|${String(r.activity_title||'').trim().toLowerCase()}|${String(r.proof_link||'').trim().toLowerCase()}`;
     if(seenReportKeys.has(dedupKey)) return;
     seenReportKeys.add(dedupKey);
@@ -9456,6 +9459,14 @@ $('#authForm')?.addEventListener('submit', e => {
       pointsAwarded = 10;
     }
 
+    // Batasi misi Zoom wajib Batch 8 pada kegiatan onboarding resmi.
+    const isB8=Number(window.__verifiedAccountContext?.batch_number||matchedBa.batch_number||(/^AMA8-/i.test(matchedBa.code)?8:7))===8;
+    if(isB8&&catCode==='zoom'&&!isBatch8OnboardingReport(reportCategory,activityTitle)){toast('Kategori wajib Zoom khusus Onboarding Night. Untuk kegiatan lain, pilih Bonus Sesi Tambahan / Event Publik.');return;}
+    const onboardingClaim=isB8&&isBatch8OnboardingReport(reportCategory,activityTitle);
+    if(onboardingClaim){
+      const existing=superformRecords.some(r=>isBatch8OnboardingReport(r.report_category,r.activity_title)&&normalizeBaStr(r.full_name)===normalizeBaStr(fullName)&&r.extra_meta?.status!=='rejected'&&String(r.extra_meta?.annulled)!=='true'&&(String(r.row_id||'').startsWith('sb-')||r.sheet_row_id||safeStorageGet('amabuddy_flushed_v87_sf_'+r.row_id)==='1'));
+      if(existing){toast('Onboarding sudah pernah dilaporkan (maksimal 15 poin). Jika bukti Drive terkunci, perbaiki izin Viewer pada link lama dan hubungi PJ.');return;}
+    }
     // Ekstrak & normalkan otomatis tautan bukti (menerima paste dari HP: www.instagram.com/..., vt.tiktok.com/..., drive.google.com/..., atau teks berisi link!)
     if(proofLink){
       const urlMatch = proofLink.match(/(https?:\/\/[^\s]+|(?:www\.|m\.|vt\.|vm\.)?(?:instagram\.com|tiktok\.com|drive\.google\.com|docs\.google\.com|canva\.com|youtu\.be|youtube\.com|linkedin\.com|threads\.net|x\.com|twitter\.com)\/[^\s]+)/i);
@@ -9541,6 +9552,13 @@ $('#authForm')?.addEventListener('submit', e => {
           extra_meta: extraMeta
         });
         confirmed = result?.error === null && result.status >= 200 && result.status < 300;
+        if(onboardingClaim&&String(result?.error?.message||'').includes('AMA_ONBOARDING_ALREADY_REPORTED')){
+          superformRecords=superformRecords.filter(r=>r!==newRecord);
+          window.__sfIndexCache=null;window.__lastTrackerSubmitFp='';
+          try{const raw=JSON.parse(localStorage.getItem('amabuddy_superform_custom_v7')||'[]');localStorage.setItem('amabuddy_superform_custom_v7',JSON.stringify(raw.filter(r=>r.client_submission_key!==_clientSubKey&&r.extra_meta?.client_submission_key!==_clientSubKey)));}catch(e){}
+          toast('Onboarding sudah tercatat. Maksimal satu klaim (15 poin). Perbaiki akses Drive pada bukti yang lama.');
+          await syncSuperFormFromSupabase();renderSuperFormTracker();renderSiakadView();return;
+        }
         if(confirmed){
           localStorage.setItem('amabuddy_flushed_v87_sf_' + newRecord.row_id, '1');
           localStorage.setItem('amabuddy_flushed_v117_key_' + _clientSubKey, '1');
@@ -11051,8 +11069,13 @@ function applyBatch8TrackerOptionsIfNeeded(){
       field.replaceChildren(new Option(entry[1], entry[1]));
       document.getElementById(entry[0] + 'Custom')?.classList.add('hidden');
     }
-    sel.addEventListener('change', setMissionTitle);
-    setMissionTitle();
+    function setOnboardingChoice(){
+      const field=document.getElementById('sfZoomSession');if(!field)return;
+      if(Number(window.__verifiedAccountContext?.batch_number)===8&&sel.value==='zoom'){field.value='Sesi Onboarding Night: The Beginning of Your Mindful Journey';document.getElementById('sfZoomSessionCustom')?.classList.add('hidden');}
+    }
+    const guide=document.createElement('small');guide.style.cssText='display:block;margin-top:5px;color:#6b527d;line-height:1.5';guide.textContent='Onboarding hanya 1 kali (maks. 15 poin). Pastikan PJ/Admin dapat membuka bukti Drive sebagai Viewer. Bila link terkunci, ubah izin pada file yang sama, bukan mengirim ulang.';document.getElementById('sfZoomProof')?.after(guide);
+    sel.addEventListener('change',()=>{setMissionTitle();setOnboardingChoice();});
+    setMissionTitle();setOnboardingChoice();
     if(typeof updateSuperFormBranch === 'function') updateSuperFormBranch();
   } catch(e){}
 }
