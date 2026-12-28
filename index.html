@@ -9284,7 +9284,7 @@ $('#authForm')?.addEventListener('submit', e => {
   }
 
   newBtn.addEventListener('click', async () => {
-    if(isBatch8TrackerCutoff()){ toast('Tracker Batch 8 ditutup 28 Desember pukul 21.00 WIB. Riwayat laporan tetap tersimpan.'); renderAlumniPortalBadge(); return; }
+    if(isBatch8TrackerCutoff()){ toast('Tracker Batch 8 ditutup setelah 28 Desember pukul 23.59 WIB. Riwayat laporan tetap tersimpan.'); renderAlumniPortalBadge(); return; }
     const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
     const rawName = ($('#sfFullName')?.value || profile?.displayName || '').trim();
     const matchedBa = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
@@ -11149,7 +11149,7 @@ function isVerifiedBatch8CalendarAccount(){
 function isBatch8TrackerCutoff(){
   const ctx = window.__verifiedAccountContext;
   return isVerifiedBatch8CalendarAccount() &&
-    (Date.now() >= Date.parse('2026-12-28T21:00:00+07:00') ||
+    (Date.now() >= Date.parse('2026-12-29T00:00:00+07:00') ||
      ['closed','stopped','alumni','alumni_pro','graduated','inactive'].includes(String(ctx.cohort_status || '').toLowerCase()));
 }
 function isBatch8NonTaskMirror(row){
