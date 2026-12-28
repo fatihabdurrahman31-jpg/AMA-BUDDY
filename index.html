@@ -7279,6 +7279,7 @@ async function loadVerifiedAmbassadorIdentity(authUser, expectedEpoch){
         verified: true
       };
       window.__verifiedAccountContext = ctx;
+      setTimeout(()=>refreshAmaTrackerSchedule(true),0);
       if(profile){
         profile.userId = ctx.userId;
         profile.email = ctx.email;
@@ -9284,7 +9285,7 @@ $('#authForm')?.addEventListener('submit', e => {
   }
 
   newBtn.addEventListener('click', async () => {
-    if(isBatch8TrackerCutoff()){ toast('Tracker Batch 8 ditutup setelah 28 Desember pukul 23.59 WIB. Riwayat laporan tetap tersimpan.'); renderAlumniPortalBadge(); return; }
+    if(isBatch8TrackerCutoff()){ toast('Tracker Batch 8 ditutup sesuai jadwal resmi. Riwayat laporan tetap tersimpan.'); refreshAmaTrackerSchedule(true); renderAlumniPortalBadge(); return; }
     const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
     const rawName = ($('#sfFullName')?.value || profile?.displayName || '').trim();
     const matchedBa = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
@@ -10793,7 +10794,7 @@ function renderAlumniPortalBadge(){
         : '<strong>Formulir Pelaporan Tracker Ditutup (Mode Alumni):</strong> Periode penilaian angkatanmu telah selesai. Kamu tetap bisa melihat seluruh arsip bukti &amp; nilai finalmu pada tabel di atas, atau mengunduh Sertifikat di menu <strong>KHS &amp; Sertifikat</strong>.';
     } else {
       if(alumniTrackerNotice) alumniTrackerNotice.remove();
-      if(submitTrackerBtn && submitTrackerBtn.disabled && String(submitTrackerBtn.textContent || '').includes('Ditutup')){
+      if(submitTrackerBtn && submitTrackerBtn.disabled && /Ditutup|Di-Stop/.test(String(submitTrackerBtn.textContent || ''))){
         submitTrackerBtn.disabled = false;
         submitTrackerBtn.textContent = 'Kirim Laporan Aktivitas';
       }
@@ -11141,15 +11142,27 @@ const OFFICIAL_BATCH8_87_ROSTER = []; // V11.0: PII roster Batch 8 dihapus dari 
   } catch(e){}
 })();
 
-// Batch 8: one fixed WIB deadline; the database is the authoritative enforcement layer.
+// Batch 8: cutoff schedule is authoritative in Supabase; fallback preserves the original deadline.
 function isVerifiedBatch8CalendarAccount(){
   const ctx = window.__verifiedAccountContext;
   return !!(ctx?.verified && getStudentBatchNumber(ctx) === 8);
 }
+var amaTrackerSchedule=null, amaTrackerScheduleBusy=false, amaTrackerScheduleFetched=0;
+async function refreshAmaTrackerSchedule(force=false){
+  if(!isVerifiedBatch8CalendarAccount() || window.__isDemoMode || window.__isJudgeDemoOnly || amaTrackerScheduleBusy || (!force&&Date.now()-amaTrackerScheduleFetched<30000))return;
+  amaTrackerScheduleBusy=true; amaTrackerScheduleFetched=Date.now();
+  try{
+    const {data,error}=await sb.rpc('ama_tracker_cutoff_status');
+    if(!error&&data?.closes_at&&Number.isFinite(Date.parse(data.closes_at))){
+      amaTrackerSchedule={closes:Date.parse(data.closes_at),offset:Date.parse(data.server_now)-Date.now()};
+      if(isVerifiedBatch8CalendarAccount())renderAlumniPortalBadge();
+    }
+  }catch(e){}finally{amaTrackerScheduleBusy=false;}
+}
 function isBatch8TrackerCutoff(){
   const ctx = window.__verifiedAccountContext;
   return isVerifiedBatch8CalendarAccount() &&
-    (Date.now() >= Date.parse('2026-12-29T00:00:00+07:00') ||
+    (Date.now() + (amaTrackerSchedule?.offset||0) >= (amaTrackerSchedule?.closes||Date.parse('2026-12-29T00:00:00+07:00')) ||
      ['closed','stopped','alumni','alumni_pro','graduated','inactive'].includes(String(ctx.cohort_status || '').toLowerCase()));
 }
 function isBatch8NonTaskMirror(row){
@@ -11333,12 +11346,12 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
 // Cek otomatis setiap 3 detik (termasuk tepat saat jam 23:59 -> 00:00 WIB pergantian tanggal 15 Des & 30 Des!)
 setInterval(() => { if(!document.hidden) {
   enforceBatch8HardGateUi();
-  if(isBatch8TrackerCutoff()) renderAlumniPortalBadge();
+  if(isVerifiedBatch8CalendarAccount()){refreshAmaTrackerSchedule();renderAlumniPortalBadge();}
 } }, 30000);
 document.addEventListener('visibilitychange', () => {
   if(!document.hidden && isVerifiedBatch8CalendarAccount()) {
     enforceBatch8HardGateUi();
-    if(isBatch8TrackerCutoff()) renderAlumniPortalBadge();
+    refreshAmaTrackerSchedule(true);renderAlumniPortalBadge();
   }
 });
 setTimeout(enforceBatch8HardGateUi, 1200);
