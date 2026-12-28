@@ -4578,7 +4578,7 @@ async function syncSuperFormFromSupabase(){
           }
         } catch(_){}
         const liveSheetExtra = Array.isArray(window.__liveSheetExtraRows) ? window.__liveSheetExtraRows : [];
-        const allNew = [...localCustom, ...newFromSb, ...liveSheetExtra];
+        const allNew = [...(isBatch8TrackerCutoff() ? [] : localCustom), ...newFromSb, ...liveSheetExtra];
         const dedupNew = [];
         const seenNewKeys = new Set();
         allNew.forEach(item => {
@@ -5606,9 +5606,9 @@ function renderPsychometricModule(){
     $('#psychStatusPre').style.color = hasPre ? '#a7f3d0' : '#fde68a';
   }
   if($('#psychJournalingProgress')){
-    $('#psychJournalingProgress').textContent = `${activeDays} / 10 Hari`;
+    $('#psychJournalingProgress').textContent = isVerifiedBatch8CalendarAccount() ? 'Jadwal Post-Test: 30 Des 2026 · 00.00 WIB' : `${activeDays} / 10 Hari`;
   }
-  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
+  const postUnlocked = isVerifiedBatch8CalendarAccount() ? getJakartaDateYmd() >= '2026-12-30' : ((activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride());
   if($('#psychStatusPost')){
     if(hasPost){
       $('#psychStatusPost').textContent = `SELESAI (SUS:${saved.posttest.score_sus})`;
@@ -5617,7 +5617,7 @@ function renderPsychometricModule(){
       $('#psychStatusPost').textContent = 'TERBUKA (SIAP DIISI)';
       $('#psychStatusPost').style.color = '#fde68a';
     } else {
-      $('#psychStatusPost').textContent = `TERKUNCI (Kurang ${Math.max(0, 10 - activeDays)} Hari Jurnal)`;
+      $('#psychStatusPost').textContent = isVerifiedBatch8CalendarAccount() ? 'TERKUNCI HINGGA 30 DES 2026' : `TERKUNCI (Kurang ${Math.max(0, 10 - activeDays)} Hari Jurnal)`;
       $('#psychStatusPost').style.color = '#fda4af';
     }
   }
@@ -5652,7 +5652,7 @@ function renderPsychometricModule(){
 
   const stageDoneRecord = saved[currentPsychStage];
   const isPostLockedByDays = (currentPsychStage === 'posttest' && !postUnlocked && !stageDoneRecord);
-  const isMidLockedByDays = (currentPsychStage === 'midtest' && activeDays < 5 && !psychForceUnlockOverride && !stageDoneRecord);
+  const isMidLockedByDays = (currentPsychStage === 'midtest' && (isVerifiedBatch8CalendarAccount() ? getJakartaDateYmd() < '2026-12-15' : (activeDays < 5 && !psychForceUnlockOverride)) && !stageDoneRecord);
 
   if(stageDoneRecord){
     if(lockNotice) lockNotice.classList.add('hidden');
@@ -6878,15 +6878,15 @@ renderPsychometricModule = function(){
   const hasMid = !!saved.midtest;
   const hasPost = !!saved.posttest;
 
-  const midUnlocked = (activeDays >= 5) || psychForceUnlockOverride;
-  const postUnlocked = (activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride();
+  const midUnlocked = isVerifiedBatch8CalendarAccount() ? getJakartaDateYmd() >= '2026-12-15' : ((activeDays >= 5) || psychForceUnlockOverride);
+  const postUnlocked = isVerifiedBatch8CalendarAccount() ? getJakartaDateYmd() >= '2026-12-30' : ((activeDays >= 10) || psychForceUnlockOverride || isBatch7PostTestOpenOverride());
 
   if($('#psychStatusPre')){
     $('#psychStatusPre').textContent = hasPre ? 'TERSIMPAN' : 'TERBUKA (MULAI DI SINI)';
     $('#psychStatusPre').style.color = hasPre ? '#a7f3d0' : '#fde68a';
   }
   if($('#psychJournalingProgress')){
-    $('#psychJournalingProgress').textContent = `${activeDays} / 10 Hari`;
+    $('#psychJournalingProgress').textContent = isVerifiedBatch8CalendarAccount() ? 'Jadwal Post-Test: 30 Des 2026 · 00.00 WIB' : `${activeDays} / 10 Hari`;
   }
   if($('#psychStatusPost')){
     $('#psychStatusPost').textContent = hasPost ? 'TERSIMPAN' : (postUnlocked ? 'TERBUKA' : 'MASIH DISEGEL');
@@ -6913,11 +6913,11 @@ renderPsychometricModule = function(){
       gateBtn.textContent = 'Mulai Babak 1 Sekarang';
     } else if(!hasPost && postUnlocked){
       gateTitle.textContent = 'Segel Kapsul Babak 3 Telah Terbuka!';
-      gateDesc.textContent = `Selamat! Kamu telah konsisten menulis jurnal harian. Sekarang kamu dapat membuka dan mengisi Kapsul Babak 3 (Refleksi Transformasi).`;
+      gateDesc.textContent = isVerifiedBatch8CalendarAccount() ? 'Tanggal pembukaan Post-Test telah tiba. Silakan isi Babak 3 (Refleksi Transformasi).' : `Selamat! Kamu telah konsisten menulis jurnal harian. Sekarang kamu dapat membuka dan mengisi Kapsul Babak 3 (Refleksi Transformasi).`;
       gateBtn.textContent = 'Buka Kapsul Babak 3';
     } else if(hasPre && !hasPost){
-      gateTitle.textContent = `Cermin Awal Tersimpan · Menuju Pembukaan Kapsul Berikutnya (${activeDays}/10 Hari)`;
-      gateDesc.textContent = `Cermin awal dirimu telah disegel di dalam kapsul perjalanan. Lanjutkan menulis Daily SoulCheck setiap hari untuk membuka segel babak berikutnya.`;
+      gateTitle.textContent = isVerifiedBatch8CalendarAccount() ? 'Cermin Awal Tersimpan · Post-Test 30 Desember' : `Cermin Awal Tersimpan · Menuju Pembukaan Kapsul Berikutnya (${activeDays}/10 Hari)`;
+      gateDesc.textContent = isVerifiedBatch8CalendarAccount() ? 'Babak 3 dibuka 30 Desember pukul 00.00 WIB, tanpa syarat jumlah jurnal harian.' : `Cermin awal dirimu telah disegel di dalam kapsul perjalanan. Lanjutkan menulis Daily SoulCheck setiap hari untuk membuka segel babak berikutnya.`;
       gateBtn.textContent = 'Lihat Kapsul Perjalanan';
     } else {
       gateTitle.textContent = 'Seluruh Kapsul Perjalanan Diri Telah Lengkap!';
@@ -6954,7 +6954,7 @@ renderPsychometricModule = function(){
       $('#mysteryCapsuleTitle').textContent = `${stageNamesFriendly[currentPsychStage]} Masih Disegel`;
       $('#mysteryCapsuleDesc').textContent = 'Isi refleksi pada babak ini sengaja disamarkan dan tidak ditampilkan sebelum waktunya tiba. Nikmati perjalanan harianmu di Daily SoulCheck tanpa perlu menebak isi kapsul ini.';
       const targetDays = currentPsychStage === 'midtest' ? 5 : 10;
-      $('#mysteryCapsuleBadge').textContent = `Segel terbuka otomatis setelah ${targetDays} hari jurnal harian (Progresmu: ${activeDays}/${targetDays} hari)`;
+      $('#mysteryCapsuleBadge').textContent = isVerifiedBatch8CalendarAccount() ? `Segel terbuka otomatis ${currentPsychStage === 'midtest' ? '15' : '30'} Desember 2026 · 00.00 WIB` : `Segel terbuka otomatis setelah ${targetDays} hari jurnal harian (Progresmu: ${activeDays}/${targetDays} hari)`;
     }
   } else {
     // Babak sedang aktif & belum diisi -> tampilkan form slider yang bersih
@@ -8052,6 +8052,7 @@ async function autoFlushAllLocalStorageToBackend(){
           || (sf?.user_id && ctx.userId && sf.user_id === ctx.userId)
           || (sfEmail && ctx.email && sfEmail === ctx.email);
         if(!isOwnedByCurrent) continue;
+        if(isBatch8TrackerCutoff() && !isBatch8NonTaskMirror(sf)) continue;
         const meta = Object.assign({}, sf.extra_meta || {});
         meta.as_id = ctx.as_id;
         meta.email = ctx.email;
@@ -9283,6 +9284,7 @@ $('#authForm')?.addEventListener('submit', e => {
   }
 
   newBtn.addEventListener('click', async () => {
+    if(isBatch8TrackerCutoff()){ toast('Tracker Batch 8 ditutup 28 Desember pukul 21.00 WIB. Riwayat laporan tetap tersimpan.'); renderAlumniPortalBadge(); return; }
     const cleanEmail = String(profile?.email || safeStorageGet(LAST_EMAIL_KEY) || '').trim().toLowerCase();
     const rawName = ($('#sfFullName')?.value || profile?.displayName || '').trim();
     const matchedBa = (cleanEmail && OFFICIAL_BA_EMAIL_MAP[cleanEmail])
@@ -9552,6 +9554,12 @@ $('#authForm')?.addEventListener('submit', e => {
           extra_meta: extraMeta
         });
         confirmed = result?.error === null && result.status >= 200 && result.status < 300;
+        if(String(result?.error?.message||'').includes('AMA_BATCH8_TRACKER_CLOSED')){
+          superformRecords=superformRecords.filter(r=>r!==newRecord); window.__sfIndexCache=null; window.__lastTrackerSubmitFp='';
+          try{const raw=JSON.parse(localStorage.getItem('amabuddy_superform_custom_v7')||'[]');localStorage.setItem('amabuddy_superform_custom_v7',JSON.stringify(raw.filter(r=>r.client_submission_key!==_clientSubKey&&r.extra_meta?.client_submission_key!==_clientSubKey)));}catch(e){}
+          toast('Batas pengumpulan Tracker telah berakhir. Laporan baru tidak diterima; bukti lama tetap aman.');
+          renderAlumniPortalBadge(); renderSuperFormTracker(); renderSiakadView(); return;
+        }
         if(onboardingClaim&&String(result?.error?.message||'').includes('AMA_ONBOARDING_ALREADY_REPORTED')){
           superformRecords=superformRecords.filter(r=>r!==newRecord);
           window.__sfIndexCache=null;window.__lastTrackerSubmitFp='';
@@ -10737,7 +10745,7 @@ function renderAlumniPortalBadge(){
       ? { batch_number: vCtxA.batch_number, cohort_status: vCtxA.cohort_status, name: vCtxA.name }
       : matchOfficialBatch7Ambassador(rec.name, '');
     const st = String(matched?.cohort_status || '').toLowerCase();
-    const isStoppedCutOff = (st === 'closed' || st === 'stopped');
+    const isStoppedCutOff = (st === 'closed' || st === 'stopped' || (isBatch8TrackerCutoff() && !['alumni','alumni_pro'].includes(st)));
     const isAlumniAny = (st === 'alumni' || st === 'alumni_pro');
     const isAlumniPro = (st === 'alumni_pro');
     const isTrackerLocked = (isStoppedCutOff || isAlumniAny);
@@ -11133,6 +11141,20 @@ const OFFICIAL_BATCH8_87_ROSTER = []; // V11.0: PII roster Batch 8 dihapus dari 
   } catch(e){}
 })();
 
+// Batch 8: one fixed WIB deadline; the database is the authoritative enforcement layer.
+function isVerifiedBatch8CalendarAccount(){
+  const ctx = window.__verifiedAccountContext;
+  return !!(ctx?.verified && getStudentBatchNumber(ctx) === 8);
+}
+function isBatch8TrackerCutoff(){
+  const ctx = window.__verifiedAccountContext;
+  return isVerifiedBatch8CalendarAccount() &&
+    (Date.now() >= Date.parse('2026-12-28T21:00:00+07:00') ||
+     ['closed','stopped','alumni','alumni_pro','graduated','inactive'].includes(String(ctx.cohort_status || '').toLowerCase()));
+}
+function isBatch8NonTaskMirror(row){
+  return !row?.extra_meta?.mission_id && ['Daily SoulCheck — Jurnal Harian','Asesmen Kapsul — PRETEST','Asesmen Kapsul — MIDTEST','Asesmen Kapsul — POSTTEST','Registrasi Akun Duta'].includes(row?.report_category);
+}
 function getJakartaDateYmd(){
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -11196,8 +11218,8 @@ function enforceBatch8HardGateUi(){
     const saved = typeof getSavedPsychAssessments === 'function' ? getSavedPsychAssessments() : {};
 
     // Kunci tombol Mid-Test sebelum 15 Des 2026 & Post-Test sebelum 30 Des 2026 (anti buka asal-asalan)
-    document.querySelectorAll('[data-psych-stage]').forEach(btn => {
-      const st = btn.getAttribute('data-psych-stage');
+    document.querySelectorAll('[data-psych-stage], .psych-stage-btn[data-stage]').forEach(btn => {
+      const st = btn.getAttribute('data-psych-stage') || btn.dataset.stage;
       if(st === 'midtest' && todayWib < '2026-12-15' && !saved.midtest) {
         btn.disabled = true;
         btn.style.opacity = '0.5';
@@ -11309,7 +11331,16 @@ document.getElementById('submitPsychometricBtn')?.addEventListener('click', func
 }, true);
 
 // Cek otomatis setiap 3 detik (termasuk tepat saat jam 23:59 -> 00:00 WIB pergantian tanggal 15 Des & 30 Des!)
-setInterval(() => { if(!document.hidden) enforceBatch8HardGateUi(); }, 30000);
+setInterval(() => { if(!document.hidden) {
+  enforceBatch8HardGateUi();
+  if(isBatch8TrackerCutoff()) renderAlumniPortalBadge();
+} }, 30000);
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden && isVerifiedBatch8CalendarAccount()) {
+    enforceBatch8HardGateUi();
+    if(isBatch8TrackerCutoff()) renderAlumniPortalBadge();
+  }
+});
 setTimeout(enforceBatch8HardGateUi, 1200);
 
 
